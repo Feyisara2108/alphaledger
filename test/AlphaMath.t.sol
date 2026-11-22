@@ -7,7 +7,7 @@ import {SqrtPriceMath} from "@uniswap/v4-core/src/libraries/SqrtPriceMath.sol";
 import {FixedPoint96} from "@uniswap/v4-core/src/libraries/FixedPoint96.sol";
 import {AlphaMath} from "../src/libraries/AlphaMath.sol";
 
-/// @dev Wrapper so we can test library reverts via an external call.
+// external wrapper so library reverts can be tested
 contract AlphaMathHarness {
     function amounts(uint160 p, uint160 lo, uint160 hi, uint128 l) external pure returns (uint256, uint256) {
         return AlphaMath.amountsForLiquidity(p, lo, hi, l);
@@ -26,9 +26,6 @@ contract AlphaMathTest is Test {
         harness = new AlphaMathHarness();
     }
 
-    // ---------------------------------------------------------------
-    // amountsForLiquidity
-    // ---------------------------------------------------------------
 
     function test_belowRange_isAllToken0() public view {
         uint160 price = TickMath.getSqrtPriceAtTick(-1200);
@@ -51,7 +48,6 @@ contract AlphaMathTest is Test {
         assertGt(a1, 0);
     }
 
-    /// Symmetric range around price 1.0 holds equal amounts of both tokens.
     function test_symmetricRangeAtPriceOne_isBalanced() public view {
         uint160 price = TickMath.getSqrtPriceAtTick(0);
         (uint256 a0, uint256 a1) = AlphaMath.amountsForLiquidity(price, lower, upper, L);
@@ -63,9 +59,6 @@ contract AlphaMathTest is Test {
         harness.amounts(lower, upper, lower, L);
     }
 
-    // ---------------------------------------------------------------
-    // valueInToken1
-    // ---------------------------------------------------------------
 
     function test_valueAtPriceOne_isSimpleSum() public pure {
         uint160 one = uint160(FixedPoint96.Q96);
@@ -73,17 +66,12 @@ contract AlphaMathTest is Test {
     }
 
     function test_valueAtPriceFour() public pure {
-        // sqrtPrice = 2  =>  price = 4  =>  1 token0 = 4 token1
+        // sqrtPrice 2 -> price 4
         uint160 two = uint160(2 * FixedPoint96.Q96);
         assertEq(AlphaMath.valueInToken1(3e18, 1e18, two), 13e18);
     }
 
-    // ---------------------------------------------------------------
-    // Fuzz: properties that must hold at any price
-    // ---------------------------------------------------------------
 
-    /// A position can never hold more token0 than when fully below range,
-    /// nor more token1 than when fully above range.
     function testFuzz_amountsBoundedByRangeExtremes(int24 tick) public view {
         tick = int24(bound(tick, TickMath.MIN_TICK, TickMath.MAX_TICK));
         uint160 price = TickMath.getSqrtPriceAtTick(tick);
@@ -94,7 +82,6 @@ contract AlphaMathTest is Test {
         assertLe(a1, SqrtPriceMath.getAmount1Delta(lower, upper, L, false));
     }
 
-    /// As price rises, the position sells token0 and accumulates token1.
     function testFuzz_compositionMonotonicInPrice(int24 tickA, int24 tickB) public view {
         tickA = int24(bound(tickA, -2000, 2000));
         tickB = int24(bound(tickB, -2000, 2000));
