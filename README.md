@@ -17,8 +17,8 @@ AlphaLedger is a Uniswap v4 hook that measures the value of **every curator deci
 | Component | Status |
 |---|---|
 | `AlphaMath`: position amounts & valuation | ✅ Done, unit + fuzz tested |
-| Shadow fee accrual | ⏳ Next |
-| `AlphaLedgerHook` + `CuratedVault` | ⏳ Planned |
+| Shadow fee accrual | ✅ Done, unit + fuzz tested |
+| `AlphaLedgerHook`: vault, decisions, shadow tracking | ✅ Core done, integration tested |
 | Performance fee & reputation | ⏳ Planned |
 | Backtest on real swap data | ⏳ Planned |
 
