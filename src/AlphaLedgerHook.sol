@@ -80,6 +80,7 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
     uint256 public decisionCount;
     bool public openIsCuratorDecision;
     int256 public cumulativeAlpha;
+    int256 public lastAlpha;
     int256 public highWaterMark;
     uint256 public curatorDecisions;
     uint256 public winningDecisions;
@@ -260,11 +261,13 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         uint256 shadowValue = AlphaMath.valueInToken1(sh0 + s.idle0 + s.fee0, sh1 + s.idle1 + s.fee1, sqrtPriceX96);
 
         int256 alpha = int256(realValue) - int256(shadowValue);
-        cumulativeAlpha += alpha;
+        lastAlpha = alpha;
         decisionOpen = false;
         emit DecisionSettled(decisionCount, alpha, realValue, shadowValue);
 
+        // only the curator's own decisions are credited; LP deposits/withdrawals just reset the window
         if (openIsCuratorDecision) {
+            cumulativeAlpha += alpha;
             curatorDecisions++;
             if (alpha > 0) winningDecisions++;
             emit ReputationUpdated(curatorDecisions, winningDecisions, capacity());
