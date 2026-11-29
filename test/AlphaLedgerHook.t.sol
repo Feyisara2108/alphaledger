@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
-import {Test} from "forge-std/Test.sol";
-import {Deployers} from "@uniswap/v4-core/test/utils/Deployers.sol";
 import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
@@ -12,44 +10,10 @@ import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {MockERC20} from "solmate/src/test/utils/mocks/MockERC20.sol";
 import {AlphaLedgerHook} from "../src/AlphaLedgerHook.sol";
+import {AlphaLedgerFixture} from "./utils/AlphaLedgerFixture.sol";
 
-contract AlphaLedgerHookTest is Test, Deployers {
+contract AlphaLedgerHookTest is AlphaLedgerFixture {
     using StateLibrary for IPoolManager;
-
-    AlphaLedgerHook hook;
-    address curator = makeAddr("curator");
-    address alice = makeAddr("alice");
-
-    function setUp() public {
-        deployFreshManagerAndRouters();
-        (currency0, currency1) = deployMintAndApprove2Currencies();
-
-        address flags = address(
-            uint160(
-                Hooks.BEFORE_INITIALIZE_FLAG | Hooks.BEFORE_ADD_LIQUIDITY_FLAG | Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG
-                    | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG
-            ) ^ (0x4444 << 144)
-        );
-        deployCodeTo("AlphaLedgerHook.sol:AlphaLedgerHook", abi.encode(manager, curator, int24(-600), int24(600), uint256(2000), uint256(1_000_000e18)), flags);
-        hook = AlphaLedgerHook(flags);
-
-        key = PoolKey(currency0, currency1, 3000, 60, IHooks(address(hook)));
-        manager.initialize(key, SQRT_PRICE_1_1);
-
-        MockERC20(Currency.unwrap(currency0)).approve(address(hook), type(uint256).max);
-        MockERC20(Currency.unwrap(currency1)).approve(address(hook), type(uint256).max);
-    }
-
-    function _oscillate(uint256 rounds, int256 amount) internal {
-        for (uint256 i; i < rounds; i++) {
-            swap(key, true, -amount, ZERO_BYTES);
-            swap(key, false, -amount, ZERO_BYTES);
-        }
-    }
-
-    function _lastAlpha() internal view returns (int256) {
-        return hook.cumulativeAlpha();
-    }
 
     function test_bindsPool() public view {
         assertTrue(hook.poolBound());
@@ -110,7 +74,7 @@ contract AlphaLedgerHookTest is Test, Deployers {
         // the next deposit settles the hold decision
         hook.deposit(1e18, 1e18);
 
-        int256 alpha = _lastAlpha();
+        int256 alpha = hook.lastAlpha();
         assertLt(alpha < 0 ? -alpha : alpha, 1e12, "hold alpha should be dust");
     }
 
@@ -202,40 +166,6 @@ contract AlphaLedgerHookTest is Test, Deployers {
         assertEq(hook.winningDecisions(), 3);
         assertGt(hook.cumulativeAlpha(), 0);
         assertEq(hook.capacity(), base * 2, "60% win rate doubles capacity");
-    }
-
-    // ---- helpers ----
-
-    function _goodDecision() internal {
-        vm.prank(curator);
-        hook.rebalance(-120, 120);
-        _oscillate(5, 0.2e18);
-        vm.prank(curator);
-        hook.rebalance(-600, 600);
-    }
-
-    function _badDecision() internal {
-        vm.prank(curator);
-        hook.rebalance(-6000, 6000);
-        _oscillate(5, 0.2e18);
-        vm.prank(curator);
-        hook.rebalance(-600, 600);
-    }
-
-    function _deployHook(uint256 salt, uint256 cap) internal returns (AlphaLedgerHook h) {
-        address flags = address(
-            uint160(
-                Hooks.BEFORE_INITIALIZE_FLAG | Hooks.BEFORE_ADD_LIQUIDITY_FLAG | Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG
-                    | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG
-            ) ^ uint160(salt << 144)
-        );
-        deployCodeTo(
-            "AlphaLedgerHook.sol:AlphaLedgerHook",
-            abi.encode(manager, curator, int24(-600), int24(600), uint256(2000), cap),
-            flags
-        );
-        h = AlphaLedgerHook(flags);
-        manager.initialize(PoolKey(currency0, currency1, 3000, 60, IHooks(flags)), SQRT_PRICE_1_1);
     }
 
     function test_dynamicFeePoolRejected() public {
