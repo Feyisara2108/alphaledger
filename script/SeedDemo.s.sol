@@ -18,9 +18,14 @@ contract SeedDemoScript is Script {
     using StateLibrary for IPoolManager;
     using PoolIdLibrary for PoolKey;
 
-    uint256 constant LP_KEY = 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80;
-    uint256 constant CURATOR_KEY = 0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d;
-    uint256 constant LP2_KEY = 0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a;
+    uint256 constant ANVIL_KEY_0 = 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80;
+    uint256 constant ANVIL_KEY_1 = 0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d;
+    uint256 constant ANVIL_KEY_2 = 0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a;
+
+    // anvil test keys locally; on a testnet the keys come from .env
+    uint256 lpKey;
+    uint256 curatorKey;
+    uint256 lp2Key;
 
     AlphaLedgerHook hook;
     PoolSwapTest router;
@@ -37,18 +42,20 @@ contract SeedDemoScript is Script {
         _load();
 
         // LPs join
-        vm.startBroadcast(LP_KEY);
+        vm.startBroadcast(lpKey);
         _deposit(60_000e18, 20e18);
         vm.stopBroadcast();
 
-        address lp2 = vm.addr(LP2_KEY);
-        vm.startBroadcast(LP2_KEY);
-        weth.mint(lp2, 100e18);
-        usdc.mint(lp2, 300_000e18);
-        weth.approve(address(hook), type(uint256).max);
-        usdc.approve(address(hook), type(uint256).max);
-        _deposit(30_000e18, 10e18);
-        vm.stopBroadcast();
+        if (lp2Key != 0) {
+            address lp2 = vm.addr(lp2Key);
+            vm.startBroadcast(lp2Key);
+            weth.mint(lp2, 100e18);
+            usdc.mint(lp2, 300_000e18);
+            weth.approve(address(hook), type(uint256).max);
+            usdc.approve(address(hook), type(uint256).max);
+            _deposit(30_000e18, 10e18);
+            vm.stopBroadcast();
+        }
 
         // 1: concentrate around active trading (good)
         _decide(center - 360, center + 360);
@@ -73,10 +80,15 @@ contract SeedDemoScript is Script {
         console2.log("decisions settled:", hook.curatorDecisions());
         console2.log("winning decisions:", hook.winningDecisions());
         console2.log("cumulative alpha:", hook.cumulativeAlpha());
-        console2.log("curator fee shares:", hook.sharesOf(vm.addr(CURATOR_KEY)));
+        console2.log("curator fee shares:", hook.sharesOf(vm.addr(curatorKey)));
     }
 
     function _load() internal {
+        bool local = block.chainid == 31337;
+        lpKey = local ? ANVIL_KEY_0 : vm.envUint("PRIVATE_KEY");
+        curatorKey = local ? ANVIL_KEY_1 : vm.envOr("CURATOR_PRIVATE_KEY", lpKey);
+        lp2Key = local ? ANVIL_KEY_2 : vm.envOr("LP2_PRIVATE_KEY", uint256(0));
+
         string memory path = string.concat("./deployments/", vm.toString(block.chainid), ".json");
         string memory json = vm.readFile(path);
         hook = AlphaLedgerHook(vm.parseJsonAddress(json, ".hook"));
@@ -100,7 +112,7 @@ contract SeedDemoScript is Script {
         if (lower > upper) (lower, upper) = (upper, lower);
         // the simulation runs in one block; on-chain each tx gets its own
         vm.roll(block.number + 1);
-        vm.broadcast(CURATOR_KEY);
+        vm.broadcast(curatorKey);
         hook.rebalance(lower, upper);
     }
 
@@ -127,7 +139,7 @@ contract SeedDemoScript is Script {
         uint160 target = TickMath.getSqrtPriceAtTick(tick);
         (uint160 current,,,) = manager.getSlot0(key.toId());
         if (target == current) return;
-        vm.broadcast(LP_KEY);
+        vm.broadcast(lpKey);
         router.swap(
             key,
             IPoolManager.SwapParams({zeroForOne: target < current, amountSpecified: -1e30, sqrtPriceLimitX96: target}),

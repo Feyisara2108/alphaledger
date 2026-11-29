@@ -43,7 +43,10 @@ contract DeployScript is Script {
     function run() external {
         uint256 pk = vm.envOr("PRIVATE_KEY", ANVIL_KEY_0);
         address deployer = vm.addr(pk);
-        d.curator = vm.envOr("CURATOR", ANVIL_ACCOUNT_1);
+        // anvil's test keys are public, so off the local chain the curator defaults to your own wallet
+        d.curator = block.chainid == 31337
+            ? ANVIL_ACCOUNT_1
+            : vm.addr(vm.envOr("CURATOR_PRIVATE_KEY", pk));
 
         vm.startBroadcast(pk);
 

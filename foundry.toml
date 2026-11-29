@@ -17,6 +17,9 @@ remappings = [
 
 fs_permissions = [{ access = "read-write", path = "./deployments" }]
 
+[rpc_endpoints]
+unichain_sepolia = "https://sepolia.unichain.org"
+
 [fuzz]
 runs = 1000
 

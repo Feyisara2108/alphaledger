@@ -147,6 +147,17 @@ forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8545 --broadcast
 forge script script/SeedDemo.s.sol --rpc-url http://127.0.0.1:8545 --broadcast --skip-simulation --slow
 ```
 
+Unichain Sepolia (uses the official v4 PoolManager):
+
+```bash
+cp .env.example .env   # add PRIVATE_KEY (and optionally CURATOR_PRIVATE_KEY)
+source .env
+forge script script/Deploy.s.sol --rpc-url unichain_sepolia --broadcast --slow
+forge script script/SeedDemo.s.sol --rpc-url unichain_sepolia --broadcast --skip-simulation --slow
+```
+
+`--skip-simulation` is needed because the sandwich guard refuses vault actions after large price moves in the same block, and forge's simulation runs every transaction in one block.
+
 **Tests:** 55 passing (unit, fuzz, invariant, integration, scenario, benchmark, attack) · ~90% line coverage on `src/`.
 
 ## Partner integrations
