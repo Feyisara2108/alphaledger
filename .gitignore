@@ -18,3 +18,6 @@ notes/
 .DS_Store
 .vscode/
 .idea/
+
+# Local chain deployments
+deployments/31337.json

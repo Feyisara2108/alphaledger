@@ -15,5 +15,7 @@ remappings = [
     "solmate/=lib/v4-core/lib/solmate/",
 ]
 
+fs_permissions = [{ access = "read-write", path = "./deployments" }]
+
 [fuzz]
 runs = 1000
