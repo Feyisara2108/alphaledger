@@ -79,6 +79,7 @@ The curator shifts the range ahead of an ~18% price drop. (`test_bearMarket_hodl
 Covered by tests in `test/Attacks.t.sol` and `test/AlphaLedgerHook.t.sol`:
 - Hook callbacks and `unlockCallback` only accept the PoolManager.
 - The curator can rebalance but **cannot withdraw LP funds**.
+- **Sandwich guard:** deposits, withdrawals and rebalances are refused if the price has moved more than ~2% (200 ticks) within the current block, so an attacker can't push the price to distort a settlement or mint cheap shares.
 - Vault inflation via donation can't steal a later depositor's funds (dead shares + value-based share pricing).
 - **No fee farming:** same-range "decisions" are rejected, and settlements triggered by LP deposits/withdrawals are measured but never credited to the curator.
 - Performance fee is capped at 30% and only charged above the high-water mark.
@@ -86,7 +87,7 @@ Covered by tests in `test/Attacks.t.sol` and `test/AlphaLedgerHook.t.sol`:
 ## Limitations
 
 - The shadow is marked along the *real* price path. Had the curator's liquidity stayed in the old range, prices and fee shares would differ slightly (a first-order approximation).
-- Settlement and share pricing use the pool price. A production version should value positions with a TWAP or oracle price to resist manipulation.
+- Settlement and share pricing use the pool price. The same-block guard stops sandwiches, but a manipulation held across several blocks is only made expensive, not impossible; a production version should add a TWAP or oracle check.
 - Short decisions are noisy, which is why capacity requires a minimum track record.
 - A decision's window ends at the next liquidity event (rebalance, deposit or withdrawal).
 - One hook instance manages one pool and one curator.
@@ -128,10 +129,10 @@ Local demo chain:
 ```bash
 anvil --code-size-limit 50000
 forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8545 --broadcast
-forge script script/SeedDemo.s.sol --rpc-url http://127.0.0.1:8545 --broadcast
+forge script script/SeedDemo.s.sol --rpc-url http://127.0.0.1:8545 --broadcast --skip-simulation --slow
 ```
 
-**Tests:** 43 passing (unit, fuzz, integration, scenario, attack) · ~90% line coverage on `src/`.
+**Tests:** 48 passing (unit, fuzz, integration, scenario, attack) · ~90% line coverage on `src/`.
 
 ## Partner integrations
 

@@ -79,6 +79,66 @@ contract AttacksTest is AlphaLedgerFixture {
         assertEq(hook.sharesOf(curator), 0);
     }
 
+    // an attacker pushes the price right before the curator's rebalance to distort its settlement
+    function test_sandwichedRebalanceReverts() public {
+        vm.prank(victim);
+        hook.deposit(10e18, 10e18);
+        _nextBlock();
+
+        _swapToTick(-400);
+        vm.prank(curator);
+        vm.expectRevert(AlphaLedgerHook.PriceManipulated.selector);
+        hook.rebalance(-120, 120);
+    }
+
+    // pricing a deposit at a pushed price would mint the attacker cheap shares
+    function test_sandwichedDepositReverts() public {
+        vm.prank(victim);
+        hook.deposit(10e18, 10e18);
+        _nextBlock();
+
+        _swapToTick(400);
+        vm.prank(attacker);
+        vm.expectRevert(AlphaLedgerHook.PriceManipulated.selector);
+        hook.deposit(1e18, 1e18);
+    }
+
+    function test_sandwichedWithdrawReverts() public {
+        vm.prank(victim);
+        uint256 shares = hook.deposit(10e18, 10e18);
+        _nextBlock();
+
+        _swapToTick(-400);
+        vm.prank(victim);
+        vm.expectRevert(AlphaLedgerHook.PriceManipulated.selector);
+        hook.withdraw(shares);
+    }
+
+    // normal trading inside the block is fine
+    function test_smallSameBlockMoveAllowed() public {
+        vm.prank(victim);
+        hook.deposit(10e18, 10e18);
+        _nextBlock();
+
+        _swapToTick(-120);
+        vm.prank(curator);
+        hook.rebalance(-240, 120);
+        assertEq(hook.tickLower(), -240);
+    }
+
+    // a real market move is accepted once it has lasted past the block
+    function test_actionsResumeInLaterBlock() public {
+        vm.prank(victim);
+        hook.deposit(10e18, 10e18);
+        _nextBlock();
+
+        _swapToTick(-400);
+        _nextBlock();
+        vm.prank(curator);
+        hook.rebalance(-600, 0);
+        assertEq(hook.tickLower(), -600);
+    }
+
     function _fund(address who, uint256 amount) internal {
         MockERC20(Currency.unwrap(currency0)).mint(who, amount);
         MockERC20(Currency.unwrap(currency1)).mint(who, amount);

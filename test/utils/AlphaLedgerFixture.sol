@@ -50,6 +50,12 @@ abstract contract AlphaLedgerFixture is Test, Deployers {
         }
     }
 
+    // real markets move over many blocks; the vault's same-block guard needs time to pass in tests
+    function _nextBlock() internal {
+        vm.roll(block.number + 1);
+        vm.warp(block.timestamp + 12);
+    }
+
     function _lastAlpha() internal view returns (int256) {
         return hook.cumulativeAlpha();
     }

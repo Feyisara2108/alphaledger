@@ -36,6 +36,7 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
     error CapacityExceeded();
     error InvalidFee();
     error SameRange();
+    error PriceManipulated();
 
     event DecisionOpened(
         uint256 indexed id, int24 tickLower, int24 tickUpper, int24 shadowLower, int24 shadowUpper, uint128 liquidity
@@ -60,6 +61,8 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
     uint256 internal constant BPS = 10_000;
     uint256 internal constant MAX_FEE_BPS = 3000;
     uint256 internal constant MIN_TRACK_RECORD = 3;
+    // max price move (~2%) allowed inside the current block before vault actions are refused
+    int24 public constant MAX_TICK_DEVIATION = 200;
     // transient slot holding the pool price right before a swap
     uint256 internal constant PRE_SWAP_PRICE_SLOT = 0x8c1e1f5d4b6a1f3c7a2e9d0b5c4f3e2a1d0c9b8a7f6e5d4c3b2a1908f7e6d5c4;
 
@@ -84,6 +87,10 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
     int256 public highWaterMark;
     uint256 public curatorDecisions;
     uint256 public winningDecisions;
+
+    // pool tick at the start of the latest block that had a swap
+    uint64 public observedBlock;
+    int24 public blockStartTick;
 
     uint256 public totalShares;
     mapping(address => uint256) public sharesOf;
@@ -134,6 +141,7 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
 
     function deposit(uint256 amount0, uint256 amount1) external returns (uint256 shares) {
         if (!poolBound) revert PoolNotBound();
+        _checkPrice();
         _closeDecision();
 
         uint160 sqrtPriceX96 = _sqrtPrice();
@@ -163,6 +171,7 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
 
     function withdraw(uint256 shares) external returns (uint256 amount0, uint256 amount1) {
         if (shares == 0 || sharesOf[msg.sender] < shares) revert InsufficientShares();
+        _checkPrice();
         _closeDecision();
 
         (uint256 bal0, uint256 bal1) = _balances();
@@ -187,6 +196,7 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         _checkTicks(newLower, newUpper, poolKey.tickSpacing);
         // a no-op "decision" would let a curator farm wins from rounding dust
         if (newLower == tickLower && newUpper == tickUpper) revert SameRange();
+        _checkPrice();
 
         _closeDecision();
         int24 oldLower = tickLower;
@@ -326,9 +336,13 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         onlyPoolManager
         returns (bytes4, BeforeSwapDelta, uint24)
     {
-        (uint160 sqrtPriceX96,,,) = poolManager.getSlot0(key.toId());
+        (uint160 sqrtPriceX96, int24 tick,,) = poolManager.getSlot0(key.toId());
         assembly ("memory-safe") {
             tstore(PRE_SWAP_PRICE_SLOT, sqrtPriceX96)
+        }
+        if (observedBlock != block.number) {
+            observedBlock = uint64(block.number);
+            blockStartTick = tick;
         }
         return (IHooks.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, 0);
     }
@@ -394,6 +408,14 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         } else if (amount > 0) {
             poolManager.take(currency, address(this), uint256(uint128(amount)));
         }
+    }
+
+    // settlement and share pricing use the pool price, so refuse to act right after a large same-block move (sandwich)
+    function _checkPrice() internal view {
+        if (observedBlock != block.number) return;
+        (, int24 tick,,) = poolManager.getSlot0(poolKey.toId());
+        int24 moved = tick - blockStartTick;
+        if (moved > MAX_TICK_DEVIATION || moved < -MAX_TICK_DEVIATION) revert PriceManipulated();
     }
 
     function _sqrtPrice() internal view returns (uint160 sqrtPriceX96) {

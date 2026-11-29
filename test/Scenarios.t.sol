@@ -25,6 +25,7 @@ contract ScenariosTest is AlphaLedgerFixture {
         uint256 hodl = _valueAtPool(10e18, 10e18);
         int256 hodlScore = int256(vault) - int256(hodl);
 
+        _nextBlock();
         vm.prank(curator);
         hook.rebalance(-2400, -1200);
         int256 alpha = hook.cumulativeAlpha();
@@ -44,6 +45,7 @@ contract ScenariosTest is AlphaLedgerFixture {
         hook.deposit(10e18, 10e18);
         _swapToTick(-300);
         _oscillate(5, 0.2e18);
+        _nextBlock();
         hook.deposit(1e18, 1e18);
 
         assertLt(hook.lastAlpha() < 0 ? -hook.lastAlpha() : hook.lastAlpha(), 1e12, "measured as ~0");

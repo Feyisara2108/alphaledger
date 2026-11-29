@@ -98,6 +98,8 @@ contract SeedDemoScript is Script {
         lower = _align(lower);
         upper = _align(upper);
         if (lower > upper) (lower, upper) = (upper, lower);
+        // the simulation runs in one block; on-chain each tx gets its own
+        vm.roll(block.number + 1);
         vm.broadcast(CURATOR_KEY);
         hook.rebalance(lower, upper);
     }
