@@ -33,6 +33,9 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
     error ZeroShares();
     error InsufficientShares();
     error HookNotImplemented();
+    error CapacityExceeded();
+    error InvalidFee();
+    error SameRange();
 
     event DecisionOpened(
         uint256 indexed id, int24 tickLower, int24 tickUpper, int24 shadowLower, int24 shadowUpper, uint128 liquidity
@@ -40,6 +43,8 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
     event DecisionSettled(uint256 indexed id, int256 alpha, uint256 realValue, uint256 shadowValue);
     event Deposit(address indexed owner, uint256 amount0, uint256 amount1, uint256 shares);
     event Withdraw(address indexed owner, uint256 amount0, uint256 amount1, uint256 shares);
+    event PerformanceFeePaid(uint256 feeValue, uint256 shares, int256 highWaterMark);
+    event ReputationUpdated(uint256 curatorDecisions, uint256 winningDecisions, uint256 capacity);
 
     struct Shadow {
         int24 tickLower;
@@ -52,11 +57,16 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
     }
 
     uint256 internal constant DEAD_SHARES = 1000;
+    uint256 internal constant BPS = 10_000;
+    uint256 internal constant MAX_FEE_BPS = 3000;
+    uint256 internal constant MIN_TRACK_RECORD = 3;
     // transient slot holding the pool price right before a swap
     uint256 internal constant PRE_SWAP_PRICE_SLOT = 0x8c1e1f5d4b6a1f3c7a2e9d0b5c4f3e2a1d0c9b8a7f6e5d4c3b2a1908f7e6d5c4;
 
     IPoolManager public immutable poolManager;
     address public immutable curator;
+    uint256 public immutable performanceFeeBps;
+    uint256 public immutable baseCapacity;
 
     PoolKey public poolKey;
     bool public poolBound;
@@ -68,14 +78,28 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
     Shadow public shadow;
     bool public decisionOpen;
     uint256 public decisionCount;
+    bool public openIsCuratorDecision;
     int256 public cumulativeAlpha;
+    int256 public highWaterMark;
+    uint256 public curatorDecisions;
+    uint256 public winningDecisions;
 
     uint256 public totalShares;
     mapping(address => uint256) public sharesOf;
 
-    constructor(IPoolManager _poolManager, address _curator, int24 _tickLower, int24 _tickUpper) {
+    constructor(
+        IPoolManager _poolManager,
+        address _curator,
+        int24 _tickLower,
+        int24 _tickUpper,
+        uint256 _performanceFeeBps,
+        uint256 _baseCapacity
+    ) {
+        if (_performanceFeeBps > MAX_FEE_BPS) revert InvalidFee();
         poolManager = _poolManager;
         curator = _curator;
+        performanceFeeBps = _performanceFeeBps;
+        baseCapacity = _baseCapacity;
         tickLower = _tickLower;
         tickUpper = _tickUpper;
         Hooks.validateHookPermissions(this, getHookPermissions());
@@ -115,6 +139,7 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         (uint256 bal0, uint256 bal1) = _balances();
         uint256 valueBefore = AlphaMath.valueInToken1(bal0, bal1, sqrtPriceX96);
         uint256 depositValue = AlphaMath.valueInToken1(amount0, amount1, sqrtPriceX96);
+        if (valueBefore + depositValue > capacity()) revert CapacityExceeded();
 
         if (amount0 > 0) IERC20Minimal(Currency.unwrap(poolKey.currency0)).transferFrom(msg.sender, address(this), amount0);
         if (amount1 > 0) IERC20Minimal(Currency.unwrap(poolKey.currency1)).transferFrom(msg.sender, address(this), amount1);
@@ -159,6 +184,8 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         if (msg.sender != curator) revert NotCurator();
         if (!poolBound) revert PoolNotBound();
         _checkTicks(newLower, newUpper, poolKey.tickSpacing);
+        // a no-op "decision" would let a curator farm wins from rounding dust
+        if (newLower == tickLower && newUpper == tickUpper) revert SameRange();
 
         _closeDecision();
         int24 oldLower = tickLower;
@@ -166,6 +193,18 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         tickLower = newLower;
         tickUpper = newUpper;
         _openDecision(newLower, newUpper, oldLower, oldUpper);
+        openIsCuratorDecision = true;
+    }
+
+    // ---- reputation ----
+
+    // capital the vault accepts grows only with a proven, profitable track record
+    function capacity() public view returns (uint256) {
+        if (curatorDecisions < MIN_TRACK_RECORD || cumulativeAlpha <= 0) return baseCapacity;
+        uint256 winRate = winningDecisions * BPS / curatorDecisions;
+        if (winRate >= 7000) return baseCapacity * 4;
+        if (winRate >= 5000) return baseCapacity * 2;
+        return baseCapacity;
     }
 
     // ---- decisions ----
@@ -198,6 +237,7 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
             fee1: 0
         });
         decisionOpen = true;
+        openIsCuratorDecision = false;
         decisionCount++;
         emit DecisionOpened(decisionCount, lower, upper, shLower, shUpper, realLiquidity);
     }
@@ -223,6 +263,28 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         cumulativeAlpha += alpha;
         decisionOpen = false;
         emit DecisionSettled(decisionCount, alpha, realValue, shadowValue);
+
+        if (openIsCuratorDecision) {
+            curatorDecisions++;
+            if (alpha > 0) winningDecisions++;
+            emit ReputationUpdated(curatorDecisions, winningDecisions, capacity());
+        }
+        _chargePerformanceFee(realValue);
+    }
+
+    // fee only on alpha above the previous peak, paid as new shares so LPs are diluted, not drained
+    function _chargePerformanceFee(uint256 vaultValue) internal {
+        if (cumulativeAlpha <= highWaterMark) return;
+        uint256 gain = uint256(cumulativeAlpha - highWaterMark);
+        highWaterMark = cumulativeAlpha;
+
+        uint256 feeValue = gain * performanceFeeBps / BPS;
+        if (feeValue == 0 || feeValue >= vaultValue || totalShares == 0) return;
+
+        uint256 feeShares = feeValue * totalShares / (vaultValue - feeValue);
+        totalShares += feeShares;
+        sharesOf[curator] += feeShares;
+        emit PerformanceFeePaid(feeValue, feeShares, highWaterMark);
     }
 
     // ---- hooks ----
