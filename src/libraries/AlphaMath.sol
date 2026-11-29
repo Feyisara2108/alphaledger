@@ -7,6 +7,9 @@ import {FixedPoint96} from "@uniswap/v4-core/src/libraries/FixedPoint96.sol";
 
 library AlphaMath {
     error InvalidRange();
+    error InvalidFee();
+
+    uint256 internal constant PIPS = 1_000_000;
 
     // token amounts held by a position at the given price (rounded down)
     function amountsForLiquidity(
@@ -35,6 +38,36 @@ library AlphaMath {
     {
         uint256 partial0 = FullMath.mulDiv(amount0, sqrtPriceX96, FixedPoint96.Q96);
         value = amount1 + FullMath.mulDiv(partial0, sqrtPriceX96, FixedPoint96.Q96);
+    }
+
+    // fee a position would have earned from a swap moving the price from sqrtFrom to sqrtTo
+    function shadowFee(
+        uint160 sqrtFromX96,
+        uint160 sqrtToX96,
+        uint160 sqrtLowerX96,
+        uint160 sqrtUpperX96,
+        uint128 liquidity,
+        uint24 feePips
+    ) internal pure returns (uint256 fee0, uint256 fee1) {
+        if (sqrtLowerX96 >= sqrtUpperX96) revert InvalidRange();
+        if (feePips >= PIPS) revert InvalidFee();
+        if (sqrtFromX96 == sqrtToX96 || liquidity == 0 || feePips == 0) return (0, 0);
+
+        bool zeroForOne = sqrtToX96 < sqrtFromX96;
+        uint160 lo = zeroForOne ? sqrtToX96 : sqrtFromX96;
+        uint160 hi = zeroForOne ? sqrtFromX96 : sqrtToX96;
+        if (lo < sqrtLowerX96) lo = sqrtLowerX96;
+        if (hi > sqrtUpperX96) hi = sqrtUpperX96;
+        if (lo >= hi) return (0, 0);
+
+        // fee is charged on top of the amount the curve consumes: in * f / (1 - f)
+        if (zeroForOne) {
+            uint256 in0 = SqrtPriceMath.getAmount0Delta(lo, hi, liquidity, false);
+            fee0 = FullMath.mulDiv(in0, feePips, PIPS - feePips);
+        } else {
+            uint256 in1 = SqrtPriceMath.getAmount1Delta(lo, hi, liquidity, false);
+            fee1 = FullMath.mulDiv(in1, feePips, PIPS - feePips);
+        }
     }
 
     // composition from the pool price, valued at a separate (settlement) price

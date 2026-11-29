@@ -14,6 +14,77 @@ contract AlphaMathHarness {
     }
 }
 
+contract ShadowFeeTest is Test {
+    uint128 constant L = 1e18;
+    uint24 constant FEE = 3000;
+    uint160 lower;
+    uint160 upper;
+
+    function setUp() public {
+        lower = TickMath.getSqrtPriceAtTick(-600);
+        upper = TickMath.getSqrtPriceAtTick(600);
+    }
+
+    function _p(int24 tick) internal pure returns (uint160) {
+        return TickMath.getSqrtPriceAtTick(tick);
+    }
+
+    function test_noOverlap_noFee() public view {
+        (uint256 f0, uint256 f1) = AlphaMath.shadowFee(_p(1000), _p(2000), lower, upper, L, FEE);
+        assertEq(f0 + f1, 0);
+    }
+
+    function test_noPriceMove_noFee() public view {
+        (uint256 f0, uint256 f1) = AlphaMath.shadowFee(_p(10), _p(10), lower, upper, L, FEE);
+        assertEq(f0 + f1, 0);
+    }
+
+    function test_priceDown_paysToken0() public view {
+        (uint256 f0, uint256 f1) = AlphaMath.shadowFee(_p(300), _p(-300), lower, upper, L, FEE);
+        uint256 in0 = SqrtPriceMath.getAmount0Delta(_p(-300), _p(300), L, false);
+        assertEq(f1, 0);
+        assertEq(f0, in0 * FEE / (1e6 - FEE));
+    }
+
+    function test_priceUp_paysToken1() public view {
+        (uint256 f0, uint256 f1) = AlphaMath.shadowFee(_p(-300), _p(300), lower, upper, L, FEE);
+        uint256 in1 = SqrtPriceMath.getAmount1Delta(_p(-300), _p(300), L, false);
+        assertEq(f0, 0);
+        assertEq(f1, in1 * FEE / (1e6 - FEE));
+    }
+
+    function test_swapLeavingRange_isClipped() public view {
+        (, uint256 crossing) = AlphaMath.shadowFee(_p(0), _p(5000), lower, upper, L, FEE);
+        (, uint256 toEdge) = AlphaMath.shadowFee(_p(0), _p(600), lower, upper, L, FEE);
+        assertEq(crossing, toEdge);
+    }
+
+    function testFuzz_splitSwapAddsUp(int24 a, int24 b, int24 c) public view {
+        a = int24(bound(a, -1000, 1000));
+        b = int24(bound(b, -1000, 1000));
+        c = int24(bound(c, -1000, 1000));
+        // sort so a <= b <= c and the path is one-directional
+        if (a > b) (a, b) = (b, a);
+        if (b > c) (b, c) = (c, b);
+        if (a > b) (a, b) = (b, a);
+
+        (, uint256 whole) = AlphaMath.shadowFee(_p(a), _p(c), lower, upper, L, FEE);
+        (, uint256 first) = AlphaMath.shadowFee(_p(a), _p(b), lower, upper, L, FEE);
+        (, uint256 second) = AlphaMath.shadowFee(_p(b), _p(c), lower, upper, L, FEE);
+        assertApproxEqAbs(whole, first + second, 2);
+    }
+
+    function testFuzz_neverMoreThanFullTraversal(int24 from, int24 to) public view {
+        from = int24(bound(from, TickMath.MIN_TICK, TickMath.MAX_TICK));
+        to = int24(bound(to, TickMath.MIN_TICK, TickMath.MAX_TICK));
+        (uint256 f0, uint256 f1) = AlphaMath.shadowFee(_p(from), _p(to), lower, upper, L, FEE);
+        (uint256 max0,) = AlphaMath.shadowFee(upper, lower, lower, upper, L, FEE);
+        (, uint256 max1) = AlphaMath.shadowFee(lower, upper, lower, upper, L, FEE);
+        assertLe(f0, max0);
+        assertLe(f1, max1);
+    }
+}
+
 contract AlphaMathTest is Test {
     uint128 constant L = 1e18;
     uint160 lower;
