@@ -19,3 +19,7 @@ fs_permissions = [{ access = "read-write", path = "./deployments" }]
 
 [fuzz]
 runs = 1000
+
+[invariant]
+runs = 64
+depth = 60

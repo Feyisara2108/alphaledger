@@ -118,6 +118,8 @@ test/
   AlphaLedgerHook.t.sol    integration tests against the real PoolManager
   Scenarios.t.sol          bear-market and passive-curator scenarios
   Benchmarks.t.sol         AlphaLedger vs HODL and full-range benchmarks
+  Fuzz.t.sol               fuzzed measurement accuracy and round trips
+  Invariants.t.sol         random LPs, traders and curator moves; accounting invariants
   Attacks.t.sol            adversarial tests
 ```
 
@@ -145,7 +147,7 @@ forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8545 --broadcast
 forge script script/SeedDemo.s.sol --rpc-url http://127.0.0.1:8545 --broadcast --skip-simulation --slow
 ```
 
-**Tests:** 51 passing (unit, fuzz, integration, scenario, attack) · ~90% line coverage on `src/`.
+**Tests:** 55 passing (unit, fuzz, invariant, integration, scenario, benchmark, attack) · ~90% line coverage on `src/`.
 
 ## Partner integrations
 
