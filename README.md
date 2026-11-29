@@ -43,6 +43,17 @@ No dynamic fees, no custom curve, no swap deltas: **swaps route through the pool
 ### The measurement is exact when nothing changes
 If the curator keeps the same range, the shadow equals the real position and AlphaLedger measures **~10 wei of alpha on a 20-token vault**: the shadow's fee model matches the fees Uniswap actually paid. (`test_holdDecisionHasNearZeroAlpha`)
 
+### Benchmarks misjudge curators; AlphaLedger doesn't
+Other curator-scoring designs compare the vault with a benchmark: **holding the tokens (HODL)** or a **passive full-range position**. `test/Benchmarks.t.sol` runs both benchmarks alongside AlphaLedger on the same price path (20-token vault, values in token1):
+
+| Scenario | vs HODL | vs full-range | AlphaLedger | Truth |
+|---|---|---|---|---|
+| Curator widens the range away from trading | **+0.21** (pay) | **+0.19** (pay) | **−0.40** (no fee) | The decision lost money |
+| Curator does nothing in a quiet market | **+0.61** (pay) | **+0.59** (pay) | **0** (no fee) | No skill was used |
+| One epoch: a good move (+0.34), then a bad one (−0.47) | — | **+0.50** (pay) | **+0.34 / −0.47**, net −0.13 | One decision helped, one hurt |
+
+Benchmarks pay for the range being concentrated, not for the curator's choices. AlphaLedger credits only the value each decision added over not making it, and it shows which decision did what.
+
 ### HODL benchmarks misjudge skill (bear-market scenario)
 The curator shifts the range ahead of an ~18% price drop. (`test_bearMarket_hodlBenchmarkMisjudgesSkill`)
 
@@ -72,6 +83,7 @@ The curator shifts the range ahead of an ~18% price drop. (`test_bearMarket_hodl
 | Curated vaults (Charm, Arrakis, Gamma) | Vault share price | Fees charged with no proof of skill |
 | Restricted curators (delegation caveats) | Nothing | Limits what a curator can do, not whether it helps |
 | HODL-benchmark scoring | Vault vs. holding, per epoch | Measures market direction; punishes good curators in downturns |
+| Passive-twin scoring | Vault vs. a passive full-range position | Rewards concentration itself, so idle or harmful curators still get paid |
 | **AlphaLedger** | **Each decision vs. not making it** | — |
 
 ## Security
@@ -105,6 +117,7 @@ test/
   AlphaMath.t.sol          unit + fuzz tests for the math
   AlphaLedgerHook.t.sol    integration tests against the real PoolManager
   Scenarios.t.sol          bear-market and passive-curator scenarios
+  Benchmarks.t.sol         AlphaLedger vs HODL and full-range benchmarks
   Attacks.t.sol            adversarial tests
 ```
 
@@ -121,7 +134,7 @@ forge test
 Scenario output:
 
 ```bash
-forge test --match-contract ScenariosTest -vv
+forge test --match-contract 'ScenariosTest|BenchmarksTest' -vv
 ```
 
 Local demo chain:
@@ -132,7 +145,7 @@ forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8545 --broadcast
 forge script script/SeedDemo.s.sol --rpc-url http://127.0.0.1:8545 --broadcast --skip-simulation --slow
 ```
 
-**Tests:** 48 passing (unit, fuzz, integration, scenario, attack) · ~90% line coverage on `src/`.
+**Tests:** 51 passing (unit, fuzz, integration, scenario, attack) · ~90% line coverage on `src/`.
 
 ## Partner integrations
 
