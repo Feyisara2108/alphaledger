@@ -2,45 +2,145 @@
 
 **Proof-of-Skill for Curated Liquidity on Uniswap v4**
 
-> UHI11 Hookathon · Theme: Active Management and Curated Liquidity · 🚧 Work in progress
+> UHI11 Hookathon · Theme: Active Management and Curated Liquidity
+
+AlphaLedger is a Uniswap v4 hook that measures the value of **every curator decision** on-chain, pays curators only for proven skill, and lets capital flow to the curators who earn it.
+
+---
 
 ## The problem
 
-Most active LP management underperforms simply holding, yet curators charge fees regardless, and LPs can't tell whether their curator's decisions helped or hurt. Benchmarking against HODL doesn't fix this: it measures the market's direction, not the curator's skill.
+- Most active LP management underperforms simply holding the tokens, yet curators charge fees regardless.
+- LPs can't tell whether a curator's *decisions* helped or hurt.
+- Scoring curators against **HODL** doesn't fix this. It measures the market's direction, not skill: in a falling market almost every LP position loses to HODL, so good curators look bad; in a quiet market a curator who does nothing looks fine.
 
-## The idea
+## How it works
 
-AlphaLedger is a Uniswap v4 hook that measures the value of **every curator decision** on-chain. When a curator rebalances, the hook keeps a zero-capital *shadow* of the abandoned position and marks it along the real price path. When the decision settles, its **alpha** (real position minus shadow, valued at the same price) is recorded in an on-chain ledger. Curators are paid only on proven positive alpha, and their alpha record caps how much capital they can manage.
+Every time the curator moves the vault's liquidity, the hook keeps a **shadow**: a zero-capital record of the position the curator abandoned, funded with the same holdings. On every swap, the hook marks the shadow along the real price path, crediting it the fee it would have earned. When the decision settles, the difference is the decision's **alpha**:
 
-## Status
+```
+alpha = value(real portfolio) − value(shadow: "what if the curator did nothing")
+        both valued at the same price, fees and costs included
+```
 
-| Component | Status |
+1. **Only the hook can add or remove liquidity** in its pool, so every decision is recorded and none can bypass the ledger.
+2. **`beforeSwap`** stores the pre-swap price in transient storage; **`afterSwap`** credits the shadow the fee it would have earned from that swap.
+3. **`rebalance()`** settles the open decision, records its alpha on-chain and opens the next one.
+4. **Performance fee:** the curator earns a share of alpha only above a **high-water mark**, paid as newly minted vault shares (LPs are diluted, never drained). Losses must be earned back first.
+5. **Reputation:** after a minimum track record, a curator's win rate and positive cumulative alpha unlock more vault **capacity**, so capital follows proven skill.
+
+### Hook permissions
+| Hook | Use |
 |---|---|
-| `AlphaMath`: position amounts & valuation | ✅ Done, unit + fuzz tested |
-| Shadow fee accrual | ✅ Done, unit + fuzz tested |
-| `AlphaLedgerHook`: vault, decisions, shadow tracking | ✅ Core done, integration tested |
-| Performance fee & reputation | ⏳ Planned |
-| Backtest on real swap data | ⏳ Planned |
+| `beforeInitialize` | Binds the hook to one static-fee ERC-20 pool |
+| `beforeAddLiquidity` / `beforeRemoveLiquidity` | Only the vault can change liquidity |
+| `beforeSwap` / `afterSwap` | Shadow fee accrual along the real price path |
 
-## Build & test
+No dynamic fees, no custom curve, no swap deltas: **swaps route through the pool like any standard Uniswap v4 pool.**
+
+## Evidence
+
+### The measurement is exact when nothing changes
+If the curator keeps the same range, the shadow equals the real position and AlphaLedger measures **~10 wei of alpha on a 20-token vault**: the shadow's fee model matches the fees Uniswap actually paid. (`test_holdDecisionHasNearZeroAlpha`)
+
+### HODL benchmarks misjudge skill (bear-market scenario)
+The curator shifts the range ahead of an ~18% price drop. (`test_bearMarket_hodlBenchmarkMisjudgesSkill`)
+
+| | Result |
+|---|---|
+| Vault value | 17.41 |
+| HODL value | 18.20 |
+| **HODL benchmark verdict** | **−0.79: "bad curator"** |
+| **AlphaLedger verdict** | **+0.76: the decision added value, and the curator is paid for it** |
+
+### Demo history (local chain)
+`script/SeedDemo.s.sol` replays two LPs, trading, and five curator decisions on a WETH/USDC pool:
+
+| Decision | Alpha (WETH) |
+|---|---|
+| Concentrate around active trading | +0.379 |
+| Shift the range ahead of an ETH drop | +1.494 |
+| Widen far from where trading happens | −0.131 |
+| Re-concentrate around the new price | +0.264 |
+
+3 of 4 winning → reputation unlocks 4× capacity; the curator earns fee shares only on the net gain.
+
+## How it compares
+
+| Approach | What's measured | Problem |
+|---|---|---|
+| Curated vaults (Charm, Arrakis, Gamma) | Vault share price | Fees charged with no proof of skill |
+| Restricted curators (delegation caveats) | Nothing | Limits what a curator can do, not whether it helps |
+| HODL-benchmark scoring | Vault vs. holding, per epoch | Measures market direction; punishes good curators in downturns |
+| **AlphaLedger** | **Each decision vs. not making it** | — |
+
+## Security
+
+Covered by tests in `test/Attacks.t.sol` and `test/AlphaLedgerHook.t.sol`:
+- Hook callbacks and `unlockCallback` only accept the PoolManager.
+- The curator can rebalance but **cannot withdraw LP funds**.
+- Vault inflation via donation can't steal a later depositor's funds (dead shares + value-based share pricing).
+- **No fee farming:** same-range "decisions" are rejected, and settlements triggered by LP deposits/withdrawals are measured but never credited to the curator.
+- Performance fee is capped at 30% and only charged above the high-water mark.
+
+## Limitations
+
+- The shadow is marked along the *real* price path. Had the curator's liquidity stayed in the old range, prices and fee shares would differ slightly (a first-order approximation).
+- Settlement and share pricing use the pool price. A production version should value positions with a TWAP or oracle price to resist manipulation.
+- Short decisions are noisy, which is why capacity requires a minimum track record.
+- A decision's window ends at the next liquidity event (rebalance, deposit or withdrawal).
+- One hook instance manages one pool and one curator.
+
+## Project structure
+
+```
+src/
+  AlphaLedgerHook.sol      hook + vault: deposits, decisions, shadow tracking, fees, reputation
+  libraries/AlphaMath.sol  position amounts, valuation, shadow fee per swap
+script/
+  Deploy.s.sol             deploys mock WETH/USDC, mines the hook address, creates the pool
+  SeedDemo.s.sol           replays the demo story
+test/
+  AlphaMath.t.sol          unit + fuzz tests for the math
+  AlphaLedgerHook.t.sol    integration tests against the real PoolManager
+  Scenarios.t.sol          bear-market and passive-curator scenarios
+  Attacks.t.sol            adversarial tests
+```
+
+## Run it
 
 Requires [Foundry](https://book.getfoundry.sh/).
 
 ```bash
-git clone --recurse-submodules <repo-url>
+git clone --recurse-submodules https://github.com/Feyisara2108/alphaledger
 cd alphaledger
-forge build
 forge test
 ```
 
+Scenario output:
+
+```bash
+forge test --match-contract ScenariosTest -vv
+```
+
+Local demo chain:
+
+```bash
+anvil --code-size-limit 50000
+forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8545 --broadcast
+forge script script/SeedDemo.s.sol --rpc-url http://127.0.0.1:8545 --broadcast
+```
+
+**Tests:** 43 passing (unit, fuzz, integration, scenario, attack) · ~90% line coverage on `src/`.
+
 ## Partner integrations
 
-No partner integrations yet.
+No partner integrations.
 
 ## Credits
 
-- [Uniswap v4-core](https://github.com/Uniswap/v4-core) and [v4-periphery](https://github.com/Uniswap/v4-periphery): `SqrtPriceMath`, `FullMath`, `TickMath` and hook interfaces.
-- [forge-std](https://github.com/foundry-rs/forge-std): testing framework.
+- [Uniswap v4-core](https://github.com/Uniswap/v4-core) and [v4-periphery](https://github.com/Uniswap/v4-periphery): `SqrtPriceMath`, `FullMath`, `TickMath`, `LiquidityAmounts`, hook interfaces and test utilities.
+- [forge-std](https://github.com/foundry-rs/forge-std) and [solmate](https://github.com/transmissions11/solmate): testing framework and mock tokens.
 
 ## License
 
