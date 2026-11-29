@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
+import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import {IUnlockCallback} from "@uniswap/v4-core/src/interfaces/callback/IUnlockCallback.sol";
+import {IERC20Minimal} from "@uniswap/v4-core/src/interfaces/external/IERC20Minimal.sol";
+import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
+import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
+import {LPFeeLibrary} from "@uniswap/v4-core/src/libraries/LPFeeLibrary.sol";
+import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
+import {PoolId, PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
+import {Currency, CurrencyLibrary} from "@uniswap/v4-core/src/types/Currency.sol";
+import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
+import {BeforeSwapDelta, BeforeSwapDeltaLibrary} from "@uniswap/v4-core/src/types/BeforeSwapDelta.sol";
+import {LiquidityAmounts} from "@uniswap/v4-periphery/src/libraries/LiquidityAmounts.sol";
+import {AlphaMath} from "./libraries/AlphaMath.sol";
+
+contract AlphaLedgerHook is IHooks, IUnlockCallback {
+    using StateLibrary for IPoolManager;
+    using PoolIdLibrary for PoolKey;
+    using CurrencyLibrary for Currency;
+    using LPFeeLibrary for uint24;
+
+    error NotPoolManager();
+    error NotCurator();
+    error OnlyVaultLiquidity();
+    error PoolAlreadyBound();
+    error PoolNotBound();
+    error UnsupportedPool();
+    error InvalidTicks();
+    error ZeroShares();
+    error InsufficientShares();
+    error HookNotImplemented();
+
+    event DecisionOpened(
+        uint256 indexed id, int24 tickLower, int24 tickUpper, int24 shadowLower, int24 shadowUpper, uint128 liquidity
+    );
+    event DecisionSettled(uint256 indexed id, int256 alpha, uint256 realValue, uint256 shadowValue);
+    event Deposit(address indexed owner, uint256 amount0, uint256 amount1, uint256 shares);
+    event Withdraw(address indexed owner, uint256 amount0, uint256 amount1, uint256 shares);
+
+    struct Shadow {
+        int24 tickLower;
+        int24 tickUpper;
+        uint128 liquidity;
+        uint256 idle0;
+        uint256 idle1;
+        uint256 fee0;
+        uint256 fee1;
+    }
+
+    uint256 internal constant DEAD_SHARES = 1000;
+    // transient slot holding the pool price right before a swap
+    uint256 internal constant PRE_SWAP_PRICE_SLOT = 0x8c1e1f5d4b6a1f3c7a2e9d0b5c4f3e2a1d0c9b8a7f6e5d4c3b2a1908f7e6d5c4;
+
+    IPoolManager public immutable poolManager;
+    address public immutable curator;
+
+    PoolKey public poolKey;
+    bool public poolBound;
+
+    int24 public tickLower;
+    int24 public tickUpper;
+    uint128 public liquidity;
+
+    Shadow public shadow;
+    bool public decisionOpen;
+    uint256 public decisionCount;
+    int256 public cumulativeAlpha;
+
+    uint256 public totalShares;
+    mapping(address => uint256) public sharesOf;
+
+    constructor(IPoolManager _poolManager, address _curator, int24 _tickLower, int24 _tickUpper) {
+        poolManager = _poolManager;
+        curator = _curator;
+        tickLower = _tickLower;
+        tickUpper = _tickUpper;
+        Hooks.validateHookPermissions(this, getHookPermissions());
+    }
+
+    modifier onlyPoolManager() {
+        if (msg.sender != address(poolManager)) revert NotPoolManager();
+        _;
+    }
+
+    function getHookPermissions() public pure returns (Hooks.Permissions memory) {
+        return Hooks.Permissions({
+            beforeInitialize: true,
+            afterInitialize: false,
+            beforeAddLiquidity: true,
+            afterAddLiquidity: false,
+            beforeRemoveLiquidity: true,
+            afterRemoveLiquidity: false,
+            beforeSwap: true,
+            afterSwap: true,
+            beforeDonate: false,
+            afterDonate: false,
+            beforeSwapReturnDelta: false,
+            afterSwapReturnDelta: false,
+            afterAddLiquidityReturnDelta: false,
+            afterRemoveLiquidityReturnDelta: false
+        });
+    }
+
+    // ---- LP actions ----
+
+    function deposit(uint256 amount0, uint256 amount1) external returns (uint256 shares) {
+        if (!poolBound) revert PoolNotBound();
+        _closeDecision();
+
+        uint160 sqrtPriceX96 = _sqrtPrice();
+        (uint256 bal0, uint256 bal1) = _balances();
+        uint256 valueBefore = AlphaMath.valueInToken1(bal0, bal1, sqrtPriceX96);
+        uint256 depositValue = AlphaMath.valueInToken1(amount0, amount1, sqrtPriceX96);
+
+        if (amount0 > 0) IERC20Minimal(Currency.unwrap(poolKey.currency0)).transferFrom(msg.sender, address(this), amount0);
+        if (amount1 > 0) IERC20Minimal(Currency.unwrap(poolKey.currency1)).transferFrom(msg.sender, address(this), amount1);
+
+        if (totalShares == 0) {
+            if (depositValue <= DEAD_SHARES) revert ZeroShares();
+            shares = depositValue - DEAD_SHARES;
+            totalShares = DEAD_SHARES;
+        } else {
+            shares = depositValue * totalShares / valueBefore;
+        }
+        if (shares == 0) revert ZeroShares();
+
+        totalShares += shares;
+        sharesOf[msg.sender] += shares;
+        emit Deposit(msg.sender, amount0, amount1, shares);
+
+        _openDecision(tickLower, tickUpper, tickLower, tickUpper);
+    }
+
+    function withdraw(uint256 shares) external returns (uint256 amount0, uint256 amount1) {
+        if (shares == 0 || sharesOf[msg.sender] < shares) revert InsufficientShares();
+        _closeDecision();
+
+        (uint256 bal0, uint256 bal1) = _balances();
+        amount0 = bal0 * shares / totalShares;
+        amount1 = bal1 * shares / totalShares;
+
+        sharesOf[msg.sender] -= shares;
+        totalShares -= shares;
+
+        if (amount0 > 0) poolKey.currency0.transfer(msg.sender, amount0);
+        if (amount1 > 0) poolKey.currency1.transfer(msg.sender, amount1);
+        emit Withdraw(msg.sender, amount0, amount1, shares);
+
+        _openDecision(tickLower, tickUpper, tickLower, tickUpper);
+    }
+
+    // ---- curator action ----
+
+    function rebalance(int24 newLower, int24 newUpper) external {
+        if (msg.sender != curator) revert NotCurator();
+        if (!poolBound) revert PoolNotBound();
+        _checkTicks(newLower, newUpper, poolKey.tickSpacing);
+
+        _closeDecision();
+        int24 oldLower = tickLower;
+        int24 oldUpper = tickUpper;
+        tickLower = newLower;
+        tickUpper = newUpper;
+        _openDecision(newLower, newUpper, oldLower, oldUpper);
+    }
+
+    // ---- decisions ----
+
+    // the shadow is the previous range funded with the same holdings, i.e. "what if the curator did nothing"
+    function _openDecision(int24 lower, int24 upper, int24 shLower, int24 shUpper) internal {
+        uint160 sqrtPriceX96 = _sqrtPrice();
+        (uint256 bal0, uint256 bal1) = _balances();
+        if (bal0 == 0 && bal1 == 0) return;
+
+        uint128 realLiquidity = LiquidityAmounts.getLiquidityForAmounts(
+            sqrtPriceX96, TickMath.getSqrtPriceAtTick(lower), TickMath.getSqrtPriceAtTick(upper), bal0, bal1
+        );
+        if (realLiquidity > 0) _modifyLiquidity(lower, upper, int256(uint256(realLiquidity)));
+        liquidity = realLiquidity;
+
+        uint160 shSqrtLower = TickMath.getSqrtPriceAtTick(shLower);
+        uint160 shSqrtUpper = TickMath.getSqrtPriceAtTick(shUpper);
+        uint128 shLiquidity = LiquidityAmounts.getLiquidityForAmounts(sqrtPriceX96, shSqrtLower, shSqrtUpper, bal0, bal1);
+        (uint256 used0, uint256 used1) =
+            AlphaMath.amountsForLiquidity(sqrtPriceX96, shSqrtLower, shSqrtUpper, shLiquidity);
+
+        shadow = Shadow({
+            tickLower: shLower,
+            tickUpper: shUpper,
+            liquidity: shLiquidity,
+            idle0: bal0 - used0,
+            idle1: bal1 - used1,
+            fee0: 0,
+            fee1: 0
+        });
+        decisionOpen = true;
+        decisionCount++;
+        emit DecisionOpened(decisionCount, lower, upper, shLower, shUpper, realLiquidity);
+    }
+
+    function _closeDecision() internal {
+        if (!decisionOpen) return;
+        if (liquidity > 0) {
+            _modifyLiquidity(tickLower, tickUpper, -int256(uint256(liquidity)));
+            liquidity = 0;
+        }
+
+        uint160 sqrtPriceX96 = _sqrtPrice();
+        (uint256 bal0, uint256 bal1) = _balances();
+        uint256 realValue = AlphaMath.valueInToken1(bal0, bal1, sqrtPriceX96);
+
+        Shadow memory s = shadow;
+        (uint256 sh0, uint256 sh1) = AlphaMath.amountsForLiquidity(
+            sqrtPriceX96, TickMath.getSqrtPriceAtTick(s.tickLower), TickMath.getSqrtPriceAtTick(s.tickUpper), s.liquidity
+        );
+        uint256 shadowValue = AlphaMath.valueInToken1(sh0 + s.idle0 + s.fee0, sh1 + s.idle1 + s.fee1, sqrtPriceX96);
+
+        int256 alpha = int256(realValue) - int256(shadowValue);
+        cumulativeAlpha += alpha;
+        decisionOpen = false;
+        emit DecisionSettled(decisionCount, alpha, realValue, shadowValue);
+    }
+
+    // ---- hooks ----
+
+    function beforeInitialize(address, PoolKey calldata key, uint160) external onlyPoolManager returns (bytes4) {
+        if (poolBound) revert PoolAlreadyBound();
+        if (key.fee.isDynamicFee() || key.currency0.isAddressZero()) revert UnsupportedPool();
+        _checkTicks(tickLower, tickUpper, key.tickSpacing);
+        poolKey = key;
+        poolBound = true;
+        return IHooks.beforeInitialize.selector;
+    }
+
+    function beforeAddLiquidity(address sender, PoolKey calldata, IPoolManager.ModifyLiquidityParams calldata, bytes calldata)
+        external
+        view
+        onlyPoolManager
+        returns (bytes4)
+    {
+        if (sender != address(this)) revert OnlyVaultLiquidity();
+        return IHooks.beforeAddLiquidity.selector;
+    }
+
+    function beforeRemoveLiquidity(
+        address sender,
+        PoolKey calldata,
+        IPoolManager.ModifyLiquidityParams calldata,
+        bytes calldata
+    ) external view onlyPoolManager returns (bytes4) {
+        if (sender != address(this)) revert OnlyVaultLiquidity();
+        return IHooks.beforeRemoveLiquidity.selector;
+    }
+
+    function beforeSwap(address, PoolKey calldata key, IPoolManager.SwapParams calldata, bytes calldata)
+        external
+        onlyPoolManager
+        returns (bytes4, BeforeSwapDelta, uint24)
+    {
+        (uint160 sqrtPriceX96,,,) = poolManager.getSlot0(key.toId());
+        assembly ("memory-safe") {
+            tstore(PRE_SWAP_PRICE_SLOT, sqrtPriceX96)
+        }
+        return (IHooks.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, 0);
+    }
+
+    function afterSwap(address, PoolKey calldata key, IPoolManager.SwapParams calldata, BalanceDelta, bytes calldata)
+        external
+        onlyPoolManager
+        returns (bytes4, int128)
+    {
+        if (decisionOpen) {
+            uint160 before;
+            assembly ("memory-safe") {
+                before := tload(PRE_SWAP_PRICE_SLOT)
+            }
+            (uint160 sqrtAfterX96,,,) = poolManager.getSlot0(key.toId());
+            _accrueShadowFee(before, sqrtAfterX96, key.fee);
+        }
+        return (IHooks.afterSwap.selector, 0);
+    }
+
+    function _accrueShadowFee(uint160 sqrtBeforeX96, uint160 sqrtAfterX96, uint24 fee) internal {
+        Shadow storage s = shadow;
+        (uint256 f0, uint256 f1) = AlphaMath.shadowFee(
+            sqrtBeforeX96,
+            sqrtAfterX96,
+            TickMath.getSqrtPriceAtTick(s.tickLower),
+            TickMath.getSqrtPriceAtTick(s.tickUpper),
+            s.liquidity,
+            fee
+        );
+        s.fee0 += f0;
+        s.fee1 += f1;
+    }
+
+    // ---- pool manager plumbing ----
+
+    function unlockCallback(bytes calldata data) external onlyPoolManager returns (bytes memory) {
+        (int24 lower, int24 upper, int256 liquidityDelta) = abi.decode(data, (int24, int24, int256));
+        (BalanceDelta delta,) = poolManager.modifyLiquidity(
+            poolKey,
+            IPoolManager.ModifyLiquidityParams({
+                tickLower: lower,
+                tickUpper: upper,
+                liquidityDelta: liquidityDelta,
+                salt: bytes32(0)
+            }),
+            ""
+        );
+        _resolve(poolKey.currency0, delta.amount0());
+        _resolve(poolKey.currency1, delta.amount1());
+        return "";
+    }
+
+    function _modifyLiquidity(int24 lower, int24 upper, int256 liquidityDelta) internal {
+        poolManager.unlock(abi.encode(lower, upper, liquidityDelta));
+    }
+
+    function _resolve(Currency currency, int128 amount) internal {
+        if (amount < 0) {
+            poolManager.sync(currency);
+            currency.transfer(address(poolManager), uint256(uint128(-amount)));
+            poolManager.settle();
+        } else if (amount > 0) {
+            poolManager.take(currency, address(this), uint256(uint128(amount)));
+        }
+    }
+
+    function _sqrtPrice() internal view returns (uint160 sqrtPriceX96) {
+        (sqrtPriceX96,,,) = poolManager.getSlot0(poolKey.toId());
+    }
+
+    function _balances() internal view returns (uint256, uint256) {
+        return (poolKey.currency0.balanceOfSelf(), poolKey.currency1.balanceOfSelf());
+    }
+
+    function _checkTicks(int24 lower, int24 upper, int24 spacing) internal pure {
+        if (lower >= upper || lower < TickMath.MIN_TICK || upper > TickMath.MAX_TICK) revert InvalidTicks();
+        if (lower % spacing != 0 || upper % spacing != 0) revert InvalidTicks();
+    }
+
+    // ---- unused hooks ----
+
+    function afterInitialize(address, PoolKey calldata, uint160, int24) external pure returns (bytes4) {
+        revert HookNotImplemented();
+    }
+
+    function afterAddLiquidity(
+        address,
+        PoolKey calldata,
+        IPoolManager.ModifyLiquidityParams calldata,
+        BalanceDelta,
+        BalanceDelta,
+        bytes calldata
+    ) external pure returns (bytes4, BalanceDelta) {
+        revert HookNotImplemented();
+    }
+
+    function afterRemoveLiquidity(
+        address,
+        PoolKey calldata,
+        IPoolManager.ModifyLiquidityParams calldata,
+        BalanceDelta,
+        BalanceDelta,
+        bytes calldata
+    ) external pure returns (bytes4, BalanceDelta) {
+        revert HookNotImplemented();
+    }
+
+    function beforeDonate(address, PoolKey calldata, uint256, uint256, bytes calldata) external pure returns (bytes4) {
+        revert HookNotImplemented();
+    }
+
+    function afterDonate(address, PoolKey calldata, uint256, uint256, bytes calldata) external pure returns (bytes4) {
+        revert HookNotImplemented();
+    }
+}
