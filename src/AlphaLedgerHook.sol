@@ -4,7 +4,6 @@ pragma solidity ^0.8.26;
 import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {IUnlockCallback} from "@uniswap/v4-core/src/interfaces/callback/IUnlockCallback.sol";
-import {IERC20Minimal} from "@uniswap/v4-core/src/interfaces/external/IERC20Minimal.sol";
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
@@ -15,6 +14,8 @@ import {Currency, CurrencyLibrary} from "@uniswap/v4-core/src/types/Currency.sol
 import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 import {BeforeSwapDelta, BeforeSwapDeltaLibrary} from "@uniswap/v4-core/src/types/BeforeSwapDelta.sol";
 import {LiquidityAmounts} from "@uniswap/v4-periphery/src/libraries/LiquidityAmounts.sol";
+import {ERC20} from "solmate/src/tokens/ERC20.sol";
+import {SafeTransferLib} from "solmate/src/utils/SafeTransferLib.sol";
 import {AlphaMath} from "./libraries/AlphaMath.sol";
 
 contract AlphaLedgerHook is IHooks, IUnlockCallback {
@@ -37,6 +38,8 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
     error InvalidFee();
     error SameRange();
     error PriceManipulated();
+    error Reentrancy();
+    error ZeroAddress();
 
     event DecisionOpened(
         uint256 indexed id, int24 tickLower, int24 tickUpper, int24 shadowLower, int24 shadowUpper, uint128 liquidity
@@ -65,6 +68,7 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
     int24 public constant MAX_TICK_DEVIATION = 200;
     // transient slot holding the pool price right before a swap
     uint256 internal constant PRE_SWAP_PRICE_SLOT = 0x8c1e1f5d4b6a1f3c7a2e9d0b5c4f3e2a1d0c9b8a7f6e5d4c3b2a1908f7e6d5c4;
+    uint256 internal constant LOCK_SLOT = 0x3b1f6a0e2d9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a;
 
     IPoolManager public immutable poolManager;
     address public immutable curator;
@@ -104,6 +108,7 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         uint256 _baseCapacity
     ) {
         if (_performanceFeeBps > MAX_FEE_BPS) revert InvalidFee();
+        if (_curator == address(0)) revert ZeroAddress();
         poolManager = _poolManager;
         curator = _curator;
         performanceFeeBps = _performanceFeeBps;
@@ -111,6 +116,21 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         tickLower = _tickLower;
         tickUpper = _tickUpper;
         Hooks.validateHookPermissions(this, getHookPermissions());
+    }
+
+    // tokens with transfer callbacks can't re-enter vault actions
+    modifier nonReentrant() {
+        assembly ("memory-safe") {
+            if tload(LOCK_SLOT) {
+                mstore(0, 0xab143c06)
+                revert(0x1c, 0x04)
+            }
+            tstore(LOCK_SLOT, 1)
+        }
+        _;
+        assembly ("memory-safe") {
+            tstore(LOCK_SLOT, 0)
+        }
     }
 
     modifier onlyPoolManager() {
@@ -139,7 +159,7 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
 
     // ---- LP actions ----
 
-    function deposit(uint256 amount0, uint256 amount1) external returns (uint256 shares) {
+    function deposit(uint256 amount0, uint256 amount1) external nonReentrant returns (uint256 shares) {
         if (!poolBound) revert PoolNotBound();
         _checkPrice();
         _closeDecision();
@@ -150,8 +170,8 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         uint256 depositValue = AlphaMath.valueInToken1(amount0, amount1, sqrtPriceX96);
         if (valueBefore + depositValue > capacity()) revert CapacityExceeded();
 
-        if (amount0 > 0) IERC20Minimal(Currency.unwrap(poolKey.currency0)).transferFrom(msg.sender, address(this), amount0);
-        if (amount1 > 0) IERC20Minimal(Currency.unwrap(poolKey.currency1)).transferFrom(msg.sender, address(this), amount1);
+        if (amount0 > 0) SafeTransferLib.safeTransferFrom(ERC20(Currency.unwrap(poolKey.currency0)), msg.sender, address(this), amount0);
+        if (amount1 > 0) SafeTransferLib.safeTransferFrom(ERC20(Currency.unwrap(poolKey.currency1)), msg.sender, address(this), amount1);
 
         if (totalShares == 0) {
             if (depositValue <= DEAD_SHARES) revert ZeroShares();
@@ -169,7 +189,7 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         _openDecision(tickLower, tickUpper, tickLower, tickUpper);
     }
 
-    function withdraw(uint256 shares) external returns (uint256 amount0, uint256 amount1) {
+    function withdraw(uint256 shares) external nonReentrant returns (uint256 amount0, uint256 amount1) {
         if (shares == 0 || sharesOf[msg.sender] < shares) revert InsufficientShares();
         _checkPrice();
         _closeDecision();
@@ -190,7 +210,7 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
 
     // ---- curator action ----
 
-    function rebalance(int24 newLower, int24 newUpper) external {
+    function rebalance(int24 newLower, int24 newUpper) external nonReentrant {
         if (msg.sender != curator) revert NotCurator();
         if (!poolBound) revert PoolNotBound();
         _checkTicks(newLower, newUpper, poolKey.tickSpacing);

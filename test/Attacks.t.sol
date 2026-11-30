@@ -6,6 +6,32 @@ import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {MockERC20} from "solmate/src/test/utils/mocks/MockERC20.sol";
 import {AlphaLedgerHook} from "../src/AlphaLedgerHook.sol";
 import {AlphaLedgerFixture} from "./utils/AlphaLedgerFixture.sol";
+import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
+import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
+import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
+
+// a token that calls back into the vault in the middle of a transfer
+contract ReentrantToken is MockERC20 {
+    AlphaLedgerHook public target;
+    bytes4 public caught;
+
+    constructor() MockERC20("Evil", "EVIL", 18) {}
+
+    function arm(AlphaLedgerHook _target) external {
+        target = _target;
+    }
+
+    function transferFrom(address from, address to, uint256 amount) public override returns (bool) {
+        if (address(target) != address(0)) {
+            AlphaLedgerHook t = target;
+            target = AlphaLedgerHook(address(0));
+            try t.deposit(1e18, 1e18) {} catch (bytes memory reason) {
+                caught = bytes4(reason);
+            }
+        }
+        return super.transferFrom(from, to, amount);
+    }
+}
 
 contract AttacksTest is AlphaLedgerFixture {
     address attacker = makeAddr("attacker");
@@ -137,6 +163,42 @@ contract AttacksTest is AlphaLedgerFixture {
         vm.prank(curator);
         hook.rebalance(-600, 0);
         assertEq(hook.tickLower(), -600);
+    }
+
+    function test_tokenCallbackCannotReenter() public {
+        ReentrantToken evil = new ReentrantToken();
+        MockERC20 other = new MockERC20("Other", "OTH", 18);
+        (Currency c0, Currency c1) = address(evil) < address(other)
+            ? (Currency.wrap(address(evil)), Currency.wrap(address(other)))
+            : (Currency.wrap(address(other)), Currency.wrap(address(evil)));
+
+        address flags = address(
+            uint160(
+                Hooks.BEFORE_INITIALIZE_FLAG | Hooks.BEFORE_ADD_LIQUIDITY_FLAG | Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG
+                    | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG
+            ) ^ (0x7777 << 144)
+        );
+        deployCodeTo(
+            "AlphaLedgerHook.sol:AlphaLedgerHook",
+            abi.encode(manager, curator, int24(-600), int24(600), uint256(2000), uint256(1_000_000e18)),
+            flags
+        );
+        AlphaLedgerHook target = AlphaLedgerHook(flags);
+        manager.initialize(PoolKey(c0, c1, 3000, 60, IHooks(flags)), SQRT_PRICE_1_1);
+
+        evil.mint(address(this), 100e18);
+        other.mint(address(this), 100e18);
+        evil.approve(flags, type(uint256).max);
+        other.approve(flags, type(uint256).max);
+
+        evil.arm(target);
+        target.deposit(10e18, 10e18);
+        assertEq(evil.caught(), AlphaLedgerHook.Reentrancy.selector);
+    }
+
+    function test_zeroCuratorRejected() public {
+        vm.expectRevert(AlphaLedgerHook.ZeroAddress.selector);
+        new AlphaLedgerHook(manager, address(0), -600, 600, 2000, 1e18);
     }
 
     function _fund(address who, uint256 amount) internal {

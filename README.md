@@ -92,6 +92,7 @@ Covered by tests in `test/Attacks.t.sol` and `test/AlphaLedgerHook.t.sol`:
 - Hook callbacks and `unlockCallback` only accept the PoolManager.
 - The curator can rebalance but **cannot withdraw LP funds**.
 - **Sandwich guard:** deposits, withdrawals and rebalances are refused if the price has moved more than ~2% (200 ticks) within the current block, so an attacker can't push the price to distort a settlement or mint cheap shares.
+- **Reentrancy guard** (transient storage) on deposit, withdraw and rebalance: a token with transfer callbacks can't re-enter the vault. Token transfers use `SafeTransferLib`.
 - Vault inflation via donation can't steal a later depositor's funds (dead shares + value-based share pricing).
 - **No fee farming:** same-range "decisions" are rejected, and settlements triggered by LP deposits/withdrawals are measured but never credited to the curator.
 - Performance fee is capped at 30% and only charged above the high-water mark.
@@ -158,7 +159,7 @@ forge script script/SeedDemo.s.sol --rpc-url unichain_sepolia --broadcast --skip
 
 `--skip-simulation` is needed because the sandwich guard refuses vault actions after large price moves in the same block, and forge's simulation runs every transaction in one block.
 
-**Tests:** 55 passing (unit, fuzz, invariant, integration, scenario, benchmark, attack) · ~90% line coverage on `src/`.
+**Tests:** 57 passing (unit, fuzz, invariant, integration, scenario, benchmark, attack) · ~91% line coverage on `src/`.
 
 ## Partner integrations
 
