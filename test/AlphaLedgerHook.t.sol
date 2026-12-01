@@ -105,7 +105,8 @@ contract AlphaLedgerHookTest is AlphaLedgerFixture {
         hook.deposit(10e18, 10e18);
         _goodDecision();
         assertGt(hook.sharesOf(curator), 0, "curator earns fee shares");
-        assertEq(hook.highWaterMark(), hook.cumulativeAlpha());
+        assertEq(hook.highWaterMark(), hook.valueAdded());
+        assertApproxEqAbs(hook.valueAdded(), hook.cumulativeAlpha(), 10, "one decision: value added is its alpha");
     }
 
     function test_curatorNotPaidOnNegativeAlpha() public {

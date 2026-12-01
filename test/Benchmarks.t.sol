@@ -107,7 +107,7 @@ contract BenchmarksTest is AlphaLedgerFixture {
         assertEq(hook.cumulativeAlpha(), good + bad, "net alpha is the sum of the decisions");
         assertGt(epochVsTwin, 0, "the benchmark calls the epoch a success");
         assertLt(hook.cumulativeAlpha(), 0, "but the curator's decisions lost value overall");
-        assertEq(hook.highWaterMark(), good, "paid once for decision 1, nothing more until the loss is recovered");
+        assertApproxEqAbs(hook.highWaterMark(), good, 10, "paid once for decision 1, nothing more until the loss is recovered");
     }
 
     // ---- helpers ----

@@ -44,7 +44,7 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
     event DecisionOpened(
         uint256 indexed id, int24 tickLower, int24 tickUpper, int24 shadowLower, int24 shadowUpper, uint128 liquidity
     );
-    event DecisionSettled(uint256 indexed id, int256 alpha, uint256 realValue, uint256 shadowValue);
+    event DecisionSettled(uint256 indexed id, int256 alpha, uint256 realValue, uint256 shadowValue, int256 valueAdded);
     event Deposit(address indexed owner, uint256 amount0, uint256 amount1, uint256 shares);
     event Withdraw(address indexed owner, uint256 amount0, uint256 amount1, uint256 shares);
     event PerformanceFeePaid(uint256 feeValue, uint256 shares, int256 highWaterMark);
@@ -83,6 +83,10 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
     uint128 public liquidity;
 
     Shadow public shadow;
+    // the vault as if the curator had never acted: the starting range, with LP flows applied
+    Shadow public passive;
+    // vault value minus the never-acted vault, at the last settlement; the performance fee is based on this
+    int256 public valueAdded;
     bool public decisionOpen;
     uint256 public decisionCount;
     bool public openIsCuratorDecision;
@@ -115,6 +119,8 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         baseCapacity = _baseCapacity;
         tickLower = _tickLower;
         tickUpper = _tickUpper;
+        passive.tickLower = _tickLower;
+        passive.tickUpper = _tickUpper;
         Hooks.validateHookPermissions(this, getHookPermissions());
     }
 
@@ -186,6 +192,8 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         sharesOf[msg.sender] += shares;
         emit Deposit(msg.sender, amount0, amount1, shares);
 
+        _rebasePassive(amount0, amount1, 1, 1);
+
         _openDecision(tickLower, tickUpper, tickLower, tickUpper);
     }
 
@@ -197,6 +205,12 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         (uint256 bal0, uint256 bal1) = _balances();
         amount0 = bal0 * shares / totalShares;
         amount1 = bal1 * shares / totalShares;
+
+        // the never-acted vault and the fee baseline shrink with the withdrawal
+        uint256 keep = totalShares - shares;
+        _rebasePassive(0, 0, keep, totalShares);
+        highWaterMark = highWaterMark * int256(keep) / int256(totalShares);
+        valueAdded = valueAdded * int256(keep) / int256(totalShares);
 
         sharesOf[msg.sender] -= shares;
         totalShares -= shares;
@@ -231,7 +245,7 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
 
     // capital the vault accepts grows only with a proven, profitable track record
     function capacity() public view returns (uint256) {
-        if (curatorDecisions < MIN_TRACK_RECORD || cumulativeAlpha <= 0) return baseCapacity;
+        if (curatorDecisions < MIN_TRACK_RECORD || cumulativeAlpha <= 0 || valueAdded <= 0) return baseCapacity;
         uint256 winRate = winningDecisions * BPS / curatorDecisions;
         if (winRate >= 7000) return baseCapacity * 4;
         if (winRate >= 5000) return baseCapacity * 2;
@@ -284,16 +298,12 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         (uint256 bal0, uint256 bal1) = _balances();
         uint256 realValue = AlphaMath.valueInToken1(bal0, bal1, sqrtPriceX96);
 
-        Shadow memory s = shadow;
-        (uint256 sh0, uint256 sh1) = AlphaMath.amountsForLiquidity(
-            sqrtPriceX96, TickMath.getSqrtPriceAtTick(s.tickLower), TickMath.getSqrtPriceAtTick(s.tickUpper), s.liquidity
-        );
-        uint256 shadowValue = AlphaMath.valueInToken1(sh0 + s.idle0 + s.fee0, sh1 + s.idle1 + s.fee1, sqrtPriceX96);
-
+        uint256 shadowValue = _shadowValue(shadow, sqrtPriceX96);
         int256 alpha = int256(realValue) - int256(shadowValue);
         lastAlpha = alpha;
+        valueAdded = int256(realValue) - int256(_shadowValue(passive, sqrtPriceX96));
         decisionOpen = false;
-        emit DecisionSettled(decisionCount, alpha, realValue, shadowValue);
+        emit DecisionSettled(decisionCount, alpha, realValue, shadowValue, valueAdded);
 
         // only the curator's own decisions are credited; LP deposits/withdrawals just reset the window
         if (openIsCuratorDecision) {
@@ -301,15 +311,17 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
             curatorDecisions++;
             if (alpha > 0) winningDecisions++;
             emit ReputationUpdated(curatorDecisions, winningDecisions, capacity());
+            // fees are only charged on the curator's own settlements, so LP activity can't trigger them
+            _chargePerformanceFee(realValue);
         }
-        _chargePerformanceFee(realValue);
     }
 
-    // fee only on alpha above the previous peak, paid as new shares so LPs are diluted, not drained
+    // fee only on value added over the never-acted vault, above the previous peak,
+    // paid as new shares so LPs are diluted, not drained
     function _chargePerformanceFee(uint256 vaultValue) internal {
-        if (cumulativeAlpha <= highWaterMark) return;
-        uint256 gain = uint256(cumulativeAlpha - highWaterMark);
-        highWaterMark = cumulativeAlpha;
+        if (valueAdded <= highWaterMark) return;
+        uint256 gain = uint256(valueAdded - highWaterMark);
+        highWaterMark = valueAdded;
 
         uint256 feeValue = gain * performanceFeeBps / BPS;
         if (feeValue == 0 || feeValue >= vaultValue || totalShares == 0) return;
@@ -372,19 +384,17 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         onlyPoolManager
         returns (bytes4, int128)
     {
-        if (decisionOpen) {
-            uint160 before;
-            assembly ("memory-safe") {
-                before := tload(PRE_SWAP_PRICE_SLOT)
-            }
-            (uint160 sqrtAfterX96,,,) = poolManager.getSlot0(key.toId());
-            _accrueShadowFee(before, sqrtAfterX96, key.fee);
+        uint160 before;
+        assembly ("memory-safe") {
+            before := tload(PRE_SWAP_PRICE_SLOT)
         }
+        (uint160 sqrtAfterX96,,,) = poolManager.getSlot0(key.toId());
+        if (decisionOpen) _accrueShadowFee(shadow, before, sqrtAfterX96, key.fee);
+        if (passive.liquidity > 0) _accrueShadowFee(passive, before, sqrtAfterX96, key.fee);
         return (IHooks.afterSwap.selector, 0);
     }
 
-    function _accrueShadowFee(uint160 sqrtBeforeX96, uint160 sqrtAfterX96, uint24 fee) internal {
-        Shadow storage s = shadow;
+    function _accrueShadowFee(Shadow storage s, uint160 sqrtBeforeX96, uint160 sqrtAfterX96, uint24 fee) internal {
         (uint256 f0, uint256 f1) = AlphaMath.shadowFee(
             sqrtBeforeX96,
             sqrtAfterX96,
@@ -395,6 +405,33 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         );
         s.fee0 += f0;
         s.fee1 += f1;
+    }
+
+    function _shadowHoldings(Shadow memory s, uint160 sqrtPriceX96) internal pure returns (uint256, uint256) {
+        (uint256 a0, uint256 a1) = AlphaMath.amountsForLiquidity(
+            sqrtPriceX96, TickMath.getSqrtPriceAtTick(s.tickLower), TickMath.getSqrtPriceAtTick(s.tickUpper), s.liquidity
+        );
+        return (a0 + s.idle0 + s.fee0, a1 + s.idle1 + s.fee1);
+    }
+
+    function _shadowValue(Shadow memory s, uint160 sqrtPriceX96) internal pure returns (uint256) {
+        (uint256 h0, uint256 h1) = _shadowHoldings(s, sqrtPriceX96);
+        return AlphaMath.valueInToken1(h0, h1, sqrtPriceX96);
+    }
+
+    // apply an LP flow to the never-acted vault and redeploy it in its range, as the real vault does
+    function _rebasePassive(uint256 add0, uint256 add1, uint256 keepNum, uint256 keepDen) internal {
+        uint160 sqrtPriceX96 = _sqrtPrice();
+        Shadow memory p = passive;
+        (uint256 h0, uint256 h1) = _shadowHoldings(p, sqrtPriceX96);
+        h0 = h0 * keepNum / keepDen + add0;
+        h1 = h1 * keepNum / keepDen + add1;
+
+        uint160 sqrtLower = TickMath.getSqrtPriceAtTick(p.tickLower);
+        uint160 sqrtUpper = TickMath.getSqrtPriceAtTick(p.tickUpper);
+        uint128 l = LiquidityAmounts.getLiquidityForAmounts(sqrtPriceX96, sqrtLower, sqrtUpper, h0, h1);
+        (uint256 used0, uint256 used1) = AlphaMath.amountsForLiquidity(sqrtPriceX96, sqrtLower, sqrtUpper, l);
+        passive = Shadow(p.tickLower, p.tickUpper, l, h0 - used0, h1 - used1, 0, 0);
     }
 
     // ---- pool manager plumbing ----

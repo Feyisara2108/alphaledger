@@ -117,9 +117,8 @@ contract InvariantsTest is AlphaLedgerFixture {
         assertEq(manager.getLiquidity(key.toId()), inRange ? hook.liquidity() : 0);
     }
 
-    function invariant_highWaterMarkIsPeak() public view {
+    function invariant_highWaterMarkNonNegative() public view {
         assertGe(hook.highWaterMark(), 0);
-        assertGe(hook.highWaterMark(), hook.cumulativeAlpha());
     }
 
     function invariant_reputationConsistent() public view {
@@ -127,10 +126,11 @@ contract InvariantsTest is AlphaLedgerFixture {
         uint256 cap = hook.capacity();
         uint256 base = hook.baseCapacity();
         assertTrue(cap == base || cap == base * 2 || cap == base * 4);
-        if (hook.cumulativeAlpha() <= 0) assertEq(cap, base);
+        if (hook.cumulativeAlpha() <= 0 || hook.valueAdded() <= 0) assertEq(cap, base);
     }
 
-    function invariant_curatorPaidOnlyWithPositiveAlpha() public view {
-        if (hook.sharesOf(curator) > 0) assertGt(hook.highWaterMark(), 0);
+    // no decision, no pay
+    function invariant_curatorPaidOnlyAfterDecisions() public view {
+        if (hook.sharesOf(curator) > 0) assertGt(hook.curatorDecisions(), 0);
     }
 }
