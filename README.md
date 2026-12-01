@@ -4,7 +4,9 @@
 
 > UHI11 Hookathon · Theme: Active Management and Curated Liquidity
 
-AlphaLedger is a Uniswap v4 hook that measures the value of **every curator decision** on-chain, pays curators only for proven skill, and lets capital flow to the curators who earn it.
+AlphaLedger is a Uniswap v4 hook that measures the value of **every curator decision** on-chain, pays curators only for the value they add over doing nothing, and lets capital flow to the curators who earn it.
+
+Other curator-scoring designs ask *"did the vault beat a benchmark?"* AlphaLedger asks *"which of the curator's decisions helped, and which hurt?"*, and needs no benchmark to answer.
 
 ---
 
@@ -16,18 +18,28 @@ AlphaLedger is a Uniswap v4 hook that measures the value of **every curator deci
 
 ## How it works
 
-Every time the curator moves the vault's liquidity, the hook keeps a **shadow**: a zero-capital record of the position the curator abandoned, funded with the same holdings. On every swap, the hook marks the shadow along the real price path, crediting it the fee it would have earned. When the decision settles, the difference is the decision's **alpha**:
+The hook keeps two zero-capital **shadows** of the vault and marks both along the real price path on every swap, crediting each the fee it would have earned:
+
+| Shadow | What it is | What it answers |
+|---|---|---|
+| **Decision shadow** | The range the curator just left, funded with the same holdings | *Did this move help?* → the decision's **alpha** |
+| **Never-acted vault** | The vault's starting range, never rebalanced, with the same deposits and withdrawals | *Has the curator added value at all?* → **value added** |
 
 ```
-alpha = value(real portfolio) − value(shadow: "what if the curator did nothing")
-        both valued at the same price, fees and costs included
+alpha        = value(vault) − value(decision shadow)    per decision, the explanation
+value added  = value(vault) − value(never-acted vault)  in total, what the curator is paid on
+               all valued at the same price, fees included
 ```
+
+Both comparisons are against the curator's own alternative, **not doing it**, so no external benchmark is needed.
 
 1. **Only the hook can add or remove liquidity** in its pool, so every decision is recorded and none can bypass the ledger.
-2. **`beforeSwap`** stores the pre-swap price in transient storage; **`afterSwap`** credits the shadow the fee it would have earned from that swap.
+2. **`beforeSwap`** stores the pre-swap price in transient storage; **`afterSwap`** credits both shadows the fee they would have earned from that swap.
 3. **`rebalance()`** settles the open decision, records its alpha on-chain and opens the next one.
-4. **Performance fee:** the curator earns a share of alpha only above a **high-water mark**, paid as newly minted vault shares (LPs are diluted, never drained). Losses must be earned back first.
-5. **Reputation:** after a minimum track record, a curator's win rate and positive cumulative alpha unlock more vault **capacity**, so capital follows proven skill.
+4. **Performance fee:** the curator earns a share of **value added**, only above a **high-water mark**, only when one of its own decisions settles, paid as newly minted vault shares (LPs are diluted, never drained).
+5. **Reputation:** after a minimum track record, a winning decision rate *and* positive value added unlock more vault **capacity**, so capital follows proven skill.
+
+Why two shadows? Each decision's alpha covers its own window. A sequence of moves that each look fine can still leave the vault worse off, for example by piling into a falling asset that keeps falling after the window closes. The real-data replay below caught exactly this, so pay is based on the total.
 
 ### Hook permissions
 | Hook | Use |
@@ -42,6 +54,29 @@ No dynamic fees, no custom curve, no swap deltas: **swaps route through the pool
 
 ### The measurement is exact when nothing changes
 If the curator keeps the same range, the shadow equals the real position and AlphaLedger measures **~10 wei of alpha on a 20-token vault**: the shadow's fee model matches the fees Uniswap actually paid. (`test_holdDecisionHasNearZeroAlpha`)
+
+### A real week of Unichain prices
+`backtest/` downloads every swap of the **Unichain ETH/USDC 0.05% v4 pool** over 7 days (**84,576 swaps**, blocks 64,707,986 to 65,312,951; ETH fell from $1,742 to $1,643). `test/Replay.t.sol` drives the vault along that exact price path (42,235 block-level moves) under four curator styles:
+
+| Curator | Decisions (wins) | vs HODL | **AlphaLedger value added** | Paid? |
+|---|---|---|---|---|
+| Passive: ±3% range, never touched | 0 | −0.66% | **0** | No |
+| Recenter: ±3%, recentred when out of range | 10 (4) | −1.82% | **−1.18%** | No |
+| Trend: range tilted toward the move | 9 (4) | −1.82% | **−1.18%** | No |
+| Hyperactive: ±0.6%, chases every move | 175 (103) | −2.50% | **−0.61%** | Tiny early fee* |
+
+- **HODL blames the idle vault −0.66% for a falling market.** AlphaLedger measures it at 0, because no decision was made.
+- **AlphaLedger splits the loss.** For Recenter, −1.82% = −0.66% (market and starting range) + −1.18% (the curator's decisions). Only the curator's part counts against the curator.
+- **Decision alphas explain, value added pays.** Recenter's decisions summed to +0.36% one at a time, but repeatedly recentring into a falling ETH price left the vault 1.18% below its never-acted self. Pay follows the total, so it earns nothing.
+- **The sandwich guard never triggered.** The largest real one-block move all week was 82 ticks, under the 200-tick limit.
+
+\*The hyperactive curator was briefly ahead early and was paid then. Under a high-water mark, fees already paid aren't clawed back (see Limitations).
+
+```bash
+python3 backtest/fetch_swaps.py 7      # re-download (public RPC)
+python3 backtest/prepare_path.py       # -> backtest/data/path.bin
+forge test --match-contract ReplayTest -vv
+```
 
 ### Benchmarks misjudge curators; AlphaLedger doesn't
 Other curator-scoring designs compare the vault with a benchmark: **holding the tokens (HODL)** or a **passive full-range position**. `test/Benchmarks.t.sol` runs both benchmarks alongside AlphaLedger on the same price path (20-token vault, values in token1):
@@ -74,7 +109,7 @@ The curator shifts the range ahead of an ~18% price drop. (`test_bearMarket_hodl
 | Widen far from where trading happens | −0.131 |
 | Re-concentrate around the new price | +0.264 |
 
-3 of 4 winning → reputation unlocks 4× capacity; the curator earns fee shares only on the net gain.
+3 of 4 winning. The decisions sum to +2.01 WETH; measured against the never-acted vault the curator added **+0.52 WETH**, so it is paid on that and unlocks 4× capacity.
 
 ## How it compares
 
@@ -84,7 +119,7 @@ The curator shifts the range ahead of an ~18% price drop. (`test_bearMarket_hodl
 | Restricted curators (delegation caveats) | Nothing | Limits what a curator can do, not whether it helps |
 | HODL-benchmark scoring | Vault vs. holding, per epoch | Measures market direction; punishes good curators in downturns |
 | Passive-twin scoring | Vault vs. a passive full-range position | Rewards concentration itself, so idle or harmful curators still get paid |
-| **AlphaLedger** | **Each decision vs. not making it** | — |
+| **AlphaLedger** | **Each decision vs. not making it, and the vault vs. its never-acted self** | — |
 
 ## Security
 
@@ -94,15 +129,18 @@ Covered by tests in `test/Attacks.t.sol` and `test/AlphaLedgerHook.t.sol`:
 - **Sandwich guard:** deposits, withdrawals and rebalances are refused if the price has moved more than ~2% (200 ticks) within the current block, so an attacker can't push the price to distort a settlement or mint cheap shares.
 - **Reentrancy guard** (transient storage) on deposit, withdraw and rebalance: a token with transfer callbacks can't re-enter the vault. Token transfers use `SafeTransferLib`.
 - Vault inflation via donation can't steal a later depositor's funds (dead shares + value-based share pricing).
-- **No fee farming:** same-range "decisions" are rejected, and settlements triggered by LP deposits/withdrawals are measured but never credited to the curator.
-- Performance fee is capped at 30% and only charged above the high-water mark.
+- **No fee farming:** same-range "decisions" are rejected, and settlements triggered by LP deposits/withdrawals are measured but never credited to the curator or used to charge a fee.
+- Performance fee is capped at 30% and only charged on value added above the high-water mark.
 
 ## Limitations
 
 - The shadow is marked along the *real* price path. Had the curator's liquidity stayed in the old range, prices and fee shares would differ slightly (a first-order approximation).
 - Settlement and share pricing use the pool price. The same-block guard stops sandwiches, but a manipulation held across several blocks is only made expensive, not impossible; a production version should add a TWAP or oracle check.
 - Short decisions are noisy, which is why capacity requires a minimum track record.
-- A decision's window ends at the next liquidity event (rebalance, deposit or withdrawal).
+- A decision's alpha covers its own window, which ends at the next liquidity event (rebalance, deposit or withdrawal). Later effects of a move (for example, inventory it accumulated) show up in value added, not in that decision's alpha.
+- Fees are crystallised when paid: a curator who is ahead, gets paid, then falls behind keeps that fee (standard high-water-mark behaviour). A vesting or clawback period would close this.
+- The vault never swaps. When the price leaves the range the vault ends up holding one token, and recentering can only deploy what it holds. Value added captures the cost of this, but a production curator would also need a swap-to-rebalance action.
+- In the replay, prices move to the real path by arbitrage, so fees are what that path would pay this vault. Real pools also see uninformed flow, which would add fees to every curator equally.
 - One hook instance manages one pool and one curator.
 
 ## Project structure
@@ -111,6 +149,10 @@ Covered by tests in `test/Attacks.t.sol` and `test/AlphaLedgerHook.t.sol`:
 src/
   AlphaLedgerHook.sol      hook + vault: deposits, decisions, shadow tracking, fees, reputation
   libraries/AlphaMath.sol  position amounts, valuation, shadow fee per swap
+backtest/
+  fetch_swaps.py           downloads real swaps from the Unichain v4 ETH/USDC pool
+  prepare_path.py          turns them into the price path the replay reads
+  data/                    the downloaded swaps and the packed path
 script/
   Deploy.s.sol             deploys mock WETH/USDC, mines the hook address, creates the pool
   SeedDemo.s.sol           replays the demo story
@@ -119,6 +161,7 @@ test/
   AlphaLedgerHook.t.sol    integration tests against the real PoolManager
   Scenarios.t.sol          bear-market and passive-curator scenarios
   Benchmarks.t.sol         AlphaLedger vs HODL and full-range benchmarks
+  Replay.t.sol             a real week of Unichain ETH/USDC prices, four curator styles
   Fuzz.t.sol               fuzzed measurement accuracy and round trips
   Invariants.t.sol         random LPs, traders and curator moves; accounting invariants
   Attacks.t.sol            adversarial tests
@@ -159,7 +202,7 @@ forge script script/SeedDemo.s.sol --rpc-url unichain_sepolia --broadcast --skip
 
 `--skip-simulation` is needed because the sandwich guard refuses vault actions after large price moves in the same block, and forge's simulation runs every transaction in one block.
 
-**Tests:** 57 passing (unit, fuzz, invariant, integration, scenario, benchmark, attack) · ~91% line coverage on `src/`.
+**Tests:** 61 passing (unit, fuzz, invariant, integration, scenario, benchmark, attack, real-data replay) · ~91% line coverage on `src/`.
 
 ## Partner integrations
 
