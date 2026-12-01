@@ -35,6 +35,9 @@ contract ReplayTest is Test, Deployers {
 
     bytes path;
     AlphaLedgerHook hook;
+    // EXPORT_REPLAY=true writes each run to frontend/public/replay for the explorer
+    bool exporting;
+    string outFile;
     address curator = makeAddr("curator");
 
     uint128 twinLiquidity;
@@ -47,6 +50,7 @@ contract ReplayTest is Test, Deployers {
         deployFreshManagerAndRouters();
         (currency0, currency1) = deployMintAndApprove2Currencies();
         path = vm.readFileBinary("backtest/data/path.bin");
+        exporting = vm.envOr("EXPORT_REPLAY", false);
     }
 
     // doing nothing: HODL blames the vault for the falling market, AlphaLedger measures zero
@@ -82,21 +86,57 @@ contract ReplayTest is Test, Deployers {
         _deploy(salt, -half, half);
         hook.deposit(DEPOSIT, DEPOSIT);
         _openTwin();
+        _startExport(style, half);
 
         uint256 steps = path.length / 3;
         for (uint256 i; i < steps; i++) {
             vm.roll(block.number + 1);
-            if (style != Style.Passive) _curate(style, half);
+            if (style != Style.Passive) _curate(style, half, i);
             _move(_tickAt(i));
+            if (exporting && (i % 40 == 0 || i == steps - 1)) _write(string.concat("p,", vm.toString(i), ",", vm.toString(_tickAt(i))));
         }
 
         // an LP action settles the last open decision
         vm.roll(block.number + 1);
         hook.withdraw(1);
         _report(style);
+        if (exporting) _write(string.concat("f,", vm.toString(steps), ",", _state()));
     }
 
-    function _curate(Style style, int24 half) internal {
+    function _startExport(Style style, int24 half) internal {
+        if (!exporting) return;
+        string[4] memory names = ["passive", "recenter", "hyperactive", "trend"];
+        outFile = string.concat("frontend/public/replay/", names[uint256(style)], ".csv");
+        if (vm.exists(outFile)) vm.removeFile(outFile);
+        _write("# kind,step,...; values in wei of token1; see test/Replay.t.sol");
+        _write(string.concat("r,0,", vm.toString(-half), ",", vm.toString(half)));
+    }
+
+    // vault, never-acted vault, HODL, full-range twin, then the hook's record
+    function _state() internal view returns (string memory) {
+        (uint160 sqrtPriceX96,,,) = manager.getSlot0(key.toId());
+        (int24 pl, int24 pu, uint128 pL, uint256 i0, uint256 i1, uint256 f0, uint256 f1) = hook.passive();
+        (uint256 a0, uint256 a1) = AlphaMath.amountsForLiquidity(
+            sqrtPriceX96, TickMath.getSqrtPriceAtTick(pl), TickMath.getSqrtPriceAtTick(pu), pL
+        );
+        uint256 never = AlphaMath.valueInToken1(a0 + i0 + f0, a1 + i1 + f1, sqrtPriceX96);
+        string memory values = string.concat(
+            vm.toString(_vaultValue()), ",", vm.toString(never), ",", vm.toString(_valueAt(DEPOSIT, DEPOSIT)), ",",
+            vm.toString(_twinValue())
+        );
+        string memory record = string.concat(
+            vm.toString(hook.lastAlpha()), ",", vm.toString(hook.cumulativeAlpha()), ",", vm.toString(hook.valueAdded()), ",",
+            vm.toString(hook.curatorDecisions()), ",", vm.toString(hook.winningDecisions()), ",",
+            vm.toString(hook.sharesOf(curator) * 1_000_000 / hook.totalShares())
+        );
+        return string.concat(values, ",", record);
+    }
+
+    function _write(string memory line) internal {
+        vm.writeLine(outFile, line);
+    }
+
+    function _curate(Style style, int24 half, uint256 step) internal {
         (, int24 tick,,) = manager.getSlot0(key.toId());
         int24 lower = hook.tickLower();
         int24 upper = hook.tickUpper();
@@ -111,8 +151,18 @@ contract ReplayTest is Test, Deployers {
             newLower = _floor(newLower);
             newUpper = _floor(newUpper);
         }
+        uint256 before = hook.curatorDecisions();
         vm.prank(curator);
         hook.rebalance(newLower, newUpper);
+        if (exporting) {
+            // d,step,tick,newLower,newUpper,credited,<state>
+            _write(
+                string.concat(
+                    "d,", vm.toString(step), ",", vm.toString(tick), ",", vm.toString(newLower), ",", vm.toString(newUpper), ",",
+                    hook.curatorDecisions() > before ? "1," : "0,", _state()
+                )
+            );
+        }
     }
 
     function _report(Style style) internal view {

@@ -20,6 +20,7 @@ remappings = [
 fs_permissions = [
     { access = "read-write", path = "./deployments" },
     { access = "read", path = "./backtest/data" },
+    { access = "read-write", path = "./frontend/public/replay" },
 ]
 
 [rpc_endpoints]
