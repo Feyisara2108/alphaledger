@@ -3,6 +3,8 @@ import { Story } from "./pages/Story";
 import { Evidence } from "./pages/Evidence";
 import { Explorer } from "./pages/Explorer";
 import { Vault } from "./pages/Vault";
+import { Logo } from "./components/Pixel";
+import { findDeployment } from "./lib/chain";
 
 const ROUTES = [
   { path: "/", label: "Story" },
@@ -54,19 +56,11 @@ function useTheme(): [Theme, () => void] {
   return [theme, toggle];
 }
 
-export function Logo() {
-  return (
-    <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="7" fill="var(--ink)" />
-      <path d="M8 22h16M8 16h10M8 10h13" stroke="var(--paper)" strokeWidth="2.4" strokeLinecap="round" />
-      <circle cx="24" cy="16" r="2.6" fill="var(--gain)" />
-    </svg>
-  );
-}
-
 export function Shell() {
   const route = useRoute();
   const [, toggleTheme] = useTheme();
+  const deployment = findDeployment();
+  const explorer = deployment?.chainId === 1301 ? "https://sepolia.uniscan.xyz/address/" : null;
 
   let page;
   if (route.startsWith("/evidence")) page = <Evidence />;
@@ -80,9 +74,7 @@ export function Shell() {
         <div className="wrap header-inner">
           <a href="#/" className="wordmark">
             <Logo />
-            <span>
-              Alpha<em>Ledger</em>
-            </span>
+            <span>AlphaLedger</span>
           </a>
           <nav className="nav">
             {ROUTES.map((r) => (
@@ -95,6 +87,7 @@ export function Shell() {
               </a>
             ))}
           </nav>
+          <span className="net-badge">{deployment?.chainId === 1301 ? "Unichain Sepolia" : deployment ? "Local chain" : "Replay mode"}</span>
           <button className="icon-btn" onClick={toggleTheme} aria-label="Toggle colour theme" title="Toggle theme">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <circle cx="12" cy="12" r="5" />
@@ -105,13 +98,63 @@ export function Shell() {
       </header>
       <main>{page}</main>
       <footer className="footer">
-        <div className="wrap footer-inner">
-          <span>AlphaLedger · a Uniswap v4 hook · UHI11 Hookathon</span>
-          <span>
-            <a href={REPO} target="_blank" rel="noreferrer">
-              Source on GitHub
-            </a>
-          </span>
+        <div className="wrap">
+          <div className="footer-grid">
+            <div className="footer-brand">
+              <a href="#/" className="wordmark" style={{ color: "var(--ink)" }}>
+                <Logo size={24} />
+                <span>AlphaLedger</span>
+              </a>
+              <p>Every curator decision, scored on-chain against not making it. Paid only for value added.</p>
+            </div>
+            <div className="footer-col">
+              <h4>Product</h4>
+              <a href="#/">Story</a>
+              <a href="#/evidence">Evidence</a>
+              <a href="#/explorer">Explorer</a>
+              <a href="#/app">App</a>
+              <a href={REPO} target="_blank" rel="noreferrer">
+                GitHub ↗
+              </a>
+            </div>
+            <div className="footer-col">
+              <h4>Stack</h4>
+              <a href="https://docs.uniswap.org/contracts/v4/overview" target="_blank" rel="noreferrer">
+                Uniswap v4 ↗
+              </a>
+              <a href="https://www.unichain.org" target="_blank" rel="noreferrer">
+                Unichain ↗
+              </a>
+              <a href="https://getfoundry.sh" target="_blank" rel="noreferrer">
+                Foundry ↗
+              </a>
+              <a href="https://viem.sh" target="_blank" rel="noreferrer">
+                viem ↗
+              </a>
+            </div>
+            <div className="footer-col">
+              <h4>On-chain</h4>
+              {explorer && deployment ? (
+                <>
+                  <a href={explorer + deployment.hook} target="_blank" rel="noreferrer">
+                    Hook · Unichain Sepolia ↗
+                  </a>
+                  <a href={explorer + deployment.poolManager} target="_blank" rel="noreferrer">
+                    PoolManager · Unichain Sepolia ↗
+                  </a>
+                </>
+              ) : (
+                <span className="soon">Hook · Unichain Sepolia (deploying)</span>
+              )}
+              <a href="https://uniscan.xyz/address/0x1F98400000000000000000000000000000000004" target="_blank" rel="noreferrer">
+                Replayed pool · Unichain ↗
+              </a>
+            </div>
+          </div>
+          <div className="footer-base">
+            <span>© 2026 AlphaLedger · UHI11 Hookathon</span>
+            <span className="mono">fee = 20% × (vault − never-acted − peak)</span>
+          </div>
         </div>
       </footer>
     </>

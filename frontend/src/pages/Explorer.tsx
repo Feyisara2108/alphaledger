@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PriceChart } from "../components/PriceChart";
+import { Identicon } from "../components/Pixel";
 import { STYLES, loadMeta, loadRun, priceAt, timeAt } from "../lib/replay";
 import type { Meta, Run, State, Style } from "../lib/replay";
 import { dateTime, num, pct, signClass, usd } from "../lib/format";
@@ -134,6 +135,7 @@ export function Explorer() {
                     setStyle(s.id);
                   }}
                 >
+                  <Identicon seed={s.id} size={18} />
                   {s.name}
                 </button>
               ))}

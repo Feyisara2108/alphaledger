@@ -368,7 +368,7 @@ export function Vault() {
               <h1 className="h-section">WETH / USDC curated vault</h1>
             </div>
             {user ? (
-              <span className="chip neutral" style={{ fontSize: 13, padding: "6px 12px" }}>
+              <span className="mono" style={{ fontSize: 13, padding: "6px 12px", border: "1px solid var(--rule)", borderRadius: 4 }}>
                 {shortAddr(user.address)}
                 {isCurator ? " · curator" : ""}
               </span>
