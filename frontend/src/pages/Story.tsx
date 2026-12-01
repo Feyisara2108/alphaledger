@@ -107,11 +107,7 @@ export function Story() {
               </div>
               <div>
                 <b>~10 wei</b>
-                <span>shadow error</span>
-              </div>
-              <div>
-                <b>0</b>
-                <span>fees for luck</span>
+                <span>shadow tracking error</span>
               </div>
             </div>
           </div>

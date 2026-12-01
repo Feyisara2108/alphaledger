@@ -147,7 +147,7 @@ export function Shell() {
                 <span className="soon">Hook · Unichain Sepolia (deploying)</span>
               )}
               <a href="https://uniscan.xyz/address/0x1F98400000000000000000000000000000000004" target="_blank" rel="noreferrer">
-                Replayed pool · Unichain ↗
+                Data source · Unichain ETH/USDC ↗
               </a>
             </div>
           </div>
