@@ -26,7 +26,8 @@ contract DeployScript is Script {
     int24 constant ETH_3000_TICK = 80040;
     int24 constant HALF_WIDTH = 1200;
     uint256 constant PERFORMANCE_FEE_BPS = 2000;
-    uint256 constant BASE_CAPACITY = 10_000_000e18;
+    // $10M of capacity, expressed in token1 (USDC, or WETH at ~$3000)
+    uint256 constant BASE_CAPACITY_USD = 10_000_000e18;
 
     struct Deployment {
         address manager;
@@ -96,17 +97,19 @@ contract DeployScript is Script {
             Hooks.BEFORE_INITIALIZE_FLAG | Hooks.BEFORE_ADD_LIQUIDITY_FLAG | Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG
                 | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG
         );
-        bytes memory args = abi.encode(manager, curator, lower, upper, PERFORMANCE_FEE_BPS, BASE_CAPACITY);
+        uint256 baseCapacity = d.wethIsToken0 ? BASE_CAPACITY_USD : BASE_CAPACITY_USD / 3000;
+        bytes memory args = abi.encode(manager, curator, lower, upper, PERFORMANCE_FEE_BPS, baseCapacity);
         (address expected, bytes32 salt) =
             HookAddressMiner.find(CREATE2_DEPLOYER, flags, type(AlphaLedgerHook).creationCode, args);
 
-        hook = new AlphaLedgerHook{salt: salt}(manager, curator, lower, upper, PERFORMANCE_FEE_BPS, BASE_CAPACITY);
+        hook = new AlphaLedgerHook{salt: salt}(manager, curator, lower, upper, PERFORMANCE_FEE_BPS, baseCapacity);
         require(address(hook) == expected, "hook address mismatch");
     }
 
     function _writeDeployment() internal {
         string memory obj = "deployment";
         vm.serializeUint(obj, "chainId", block.chainid);
+        vm.serializeUint(obj, "startBlock", block.number);
         vm.serializeAddress(obj, "poolManager", d.manager);
         vm.serializeAddress(obj, "hook", d.hook);
         vm.serializeAddress(obj, "swapRouter", d.swapRouter);
