@@ -121,6 +121,21 @@ The curator shifts the range ahead of an ~18% price drop. (`test_bearMarket_hodl
 | Passive-twin scoring | Vault vs. a passive full-range position | Rewards concentration itself, so idle or harmful curators still get paid |
 | **AlphaLedger** | **Each decision vs. not making it, and the vault vs. its never-acted self** | — |
 
+## Frontend
+
+`frontend/` (Vite + React + viem) has four pages:
+
+- **Story:** how AlphaLedger works, in four steps.
+- **Evidence:** every result above, with the tests behind it.
+- **Explorer:** replay the real Unichain week under any curator style, watching the price, the curator's range and each decision's alpha. The numbers are exported from the hook's own Solidity (`EXPORT_REPLAY=true forge test --match-contract ReplayTest`), not re-implemented in JavaScript.
+- **App:** the live vault. Connect a wallet, get test tokens, deposit, trade against the pool, and (as curator) rebalance. The decision ledger is read from on-chain events.
+
+```bash
+cd frontend && npm install && npm run dev
+```
+
+The App page uses `deployments/1301.json` (Unichain Sepolia) when present, and `deployments/31337.json` (local anvil) in development.
+
 ## Security
 
 Covered by tests in `test/Attacks.t.sol` and `test/AlphaLedgerHook.t.sol`:
@@ -153,6 +168,7 @@ backtest/
   fetch_swaps.py           downloads real swaps from the Unichain v4 ETH/USDC pool
   prepare_path.py          turns them into the price path the replay reads
   data/                    the downloaded swaps and the packed path
+frontend/                  story, evidence, replay explorer and live vault app
 script/
   Deploy.s.sol             deploys mock WETH/USDC, mines the hook address, creates the pool
   SeedDemo.s.sol           replays the demo story
