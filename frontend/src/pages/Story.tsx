@@ -212,8 +212,8 @@ afterSwap   shadow.fee += fee(path)
               </div>
               <div className="code">{`alpha = value(vault) − value(shadow)
 
-  #3  widen away from trading      −0.130
-  #4  re-centre on the new price   +0.550`}</div>
+  #4  widen away from trading      −0.130
+  #5  re-centre on the new price   +0.550`}</div>
             </div>
 
             <div className="act">

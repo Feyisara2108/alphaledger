@@ -3,6 +3,7 @@ import { Story } from "./pages/Story";
 import { Evidence } from "./pages/Evidence";
 import { Explorer } from "./pages/Explorer";
 import { Vault } from "./pages/Vault";
+import { Deck } from "./pages/Deck";
 import { Logo } from "./components/Logo";
 import { findDeployment } from "./lib/chain";
 
@@ -62,6 +63,8 @@ export function Shell() {
   const deployment = findDeployment();
   const explorer = deployment?.chainId === 1301 ? "https://sepolia.uniscan.xyz/address/" : null;
 
+  if (route.startsWith("/deck")) return <Deck />;
+
   let page;
   if (route.startsWith("/evidence")) page = <Evidence />;
   else if (route.startsWith("/explorer")) page = <Explorer />;
@@ -87,6 +90,9 @@ export function Shell() {
               </a>
             ))}
           </nav>
+          <a className="btn small header-cta" href="#/app">
+            Launch app
+          </a>
           <span className="net-badge">{deployment?.chainId === 1301 ? "Unichain Sepolia" : deployment ? "Local chain" : "Replay mode"}</span>
           <button className="icon-btn" onClick={toggleTheme} aria-label="Toggle colour theme" title="Toggle theme">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -113,6 +119,7 @@ export function Shell() {
               <a href="#/evidence">Evidence</a>
               <a href="#/explorer">Explorer</a>
               <a href="#/app">App</a>
+              <a href="#/deck">Slides</a>
               <a href={REPO} target="_blank" rel="noreferrer">
                 GitHub ↗
               </a>
