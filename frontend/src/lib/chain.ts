@@ -4,6 +4,7 @@ import {
   custom,
   defineChain,
   encodeAbiParameters,
+  fallback,
   http,
   keccak256,
   parseAbi,
@@ -59,8 +60,17 @@ export function chainFor(d: Deployment): Chain {
   return CHAINS[d.chainId];
 }
 
+// the official RPC caps log queries at 1,000 blocks; publicnode allows 50,000
+const READ_RPC: Record<number, string[]> = {
+  1301: ["https://unichain-sepolia-rpc.publicnode.com", "https://sepolia.unichain.org"],
+};
+
+export const LOG_CHUNK: Record<number, bigint> = { 1301: 50_000n, 31337: 1_000_000n };
+
 export function publicClient(d: Deployment): PublicClient {
-  return createPublicClient({ chain: chainFor(d), transport: http() }) as PublicClient;
+  const urls = READ_RPC[d.chainId];
+  const transport = urls ? fallback(urls.map((u) => http(u))) : http();
+  return createPublicClient({ chain: chainFor(d), transport }) as PublicClient;
 }
 
 type Eip1193 = { request: (args: { method: string; params?: unknown[] }) => Promise<unknown> };

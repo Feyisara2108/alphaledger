@@ -10,6 +10,7 @@ import {
   ethPriceAtTick,
   findDeployment,
   hookAbi,
+  LOG_CHUNK,
   poolKey,
   publicClient,
   readSlot0,
@@ -123,7 +124,7 @@ async function readVault(client: PublicClient, d: Deployment): Promise<VaultStat
 async function readLedger(client: PublicClient, d: Deployment, ethPrice: number): Promise<LedgerRow[]> {
   const latest = await client.getBlockNumber();
   const start = BigInt(d.startBlock ?? 0);
-  const CHUNK = 10_000n;
+  const CHUNK = LOG_CHUNK[d.chainId] ?? 1_000n;
   const opened = [];
   const settled = [];
   for (let from = start; from <= latest; from += CHUNK) {
