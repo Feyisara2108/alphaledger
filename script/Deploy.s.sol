@@ -11,11 +11,15 @@ import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {PoolSwapTest} from "@uniswap/v4-core/src/test/PoolSwapTest.sol";
 import {MockERC20} from "solmate/src/test/utils/mocks/MockERC20.sol";
+import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
+import {FixedPointMathLib} from "solmate/src/utils/FixedPointMathLib.sol";
 import {AlphaLedgerHook} from "../src/AlphaLedgerHook.sol";
+import {IChainlinkFeed} from "../src/interfaces/IChainlinkFeed.sol";
 import {HookAddressMiner} from "./utils/HookAddressMiner.sol";
 
-// Deploys a full AlphaLedger demo stack: mock WETH/USDC, the hook, and a WETH/USDC pool at ~$3000.
+// Deploys a full AlphaLedger demo stack: mock WETH/USDC, the hook, and a WETH/USDC pool.
 // Uses an existing PoolManager if POOL_MANAGER is set, otherwise deploys one (local anvil).
+// With ORACLE set (Chainlink ETH / USD), the pool starts at the live ETH price and the hook checks it.
 contract DeployScript is Script {
     address constant CREATE2_DEPLOYER = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
     uint256 constant ANVIL_KEY_0 = 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80;
@@ -28,6 +32,10 @@ contract DeployScript is Script {
     uint256 constant PERFORMANCE_FEE_BPS = 2000;
     // $10M of capacity, expressed in token1 (USDC, or WETH at ~$3000)
     uint256 constant BASE_CAPACITY_USD = 10_000_000e18;
+    // ~6%: how far the pool may sit from Chainlink before deposits and rebalances are refused
+    int24 constant DEFAULT_ORACLE_DEVIATION = 600;
+
+    address oracle;
 
     struct Deployment {
         address manager;
@@ -69,7 +77,10 @@ contract DeployScript is Script {
         (Currency c0, Currency c1) = d.wethIsToken0
             ? (Currency.wrap(d.weth), Currency.wrap(d.usdc))
             : (Currency.wrap(d.usdc), Currency.wrap(d.weth));
-        int24 center = d.wethIsToken0 ? ETH_3000_TICK : -ETH_3000_TICK;
+        oracle = vm.envOr("ORACLE", address(0));
+        int24 center = oracle == address(0)
+            ? (d.wethIsToken0 ? ETH_3000_TICK : -ETH_3000_TICK)
+            : _align(_oracleTick());
 
         IPoolManager manager = IPoolManager(d.manager);
         d.hook = address(_deployHook(manager, d.curator, center - HALF_WIDTH, center + HALF_WIDTH));
@@ -98,12 +109,30 @@ contract DeployScript is Script {
                 | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG
         );
         uint256 baseCapacity = d.wethIsToken0 ? BASE_CAPACITY_USD : BASE_CAPACITY_USD / 3000;
-        bytes memory args = abi.encode(manager, curator, lower, upper, PERFORMANCE_FEE_BPS, baseCapacity);
+        AlphaLedgerHook.OracleConfig memory cfg = AlphaLedgerHook.OracleConfig(
+            oracle, d.wethIsToken0, int24(vm.envOr("ORACLE_MAX_DEVIATION", int256(DEFAULT_ORACLE_DEVIATION)))
+        );
+        bytes memory args = abi.encode(manager, curator, lower, upper, PERFORMANCE_FEE_BPS, baseCapacity, cfg);
         (address expected, bytes32 salt) =
             HookAddressMiner.find(CREATE2_DEPLOYER, flags, type(AlphaLedgerHook).creationCode, args);
 
-        hook = new AlphaLedgerHook{salt: salt}(manager, curator, lower, upper, PERFORMANCE_FEE_BPS, baseCapacity);
+        hook = new AlphaLedgerHook{salt: salt}(manager, curator, lower, upper, PERFORMANCE_FEE_BPS, baseCapacity, cfg);
         require(address(hook) == expected, "hook address mismatch");
+    }
+
+    // live ETH / USD as a pool tick (both mock tokens have 18 decimals)
+    function _oracleTick() internal view returns (int24) {
+        (, int256 answer,,,) = IChainlinkFeed(oracle).latestRoundData();
+        uint256 scale = 10 ** IChainlinkFeed(oracle).decimals();
+        uint256 priceX192 = d.wethIsToken0
+            ? FullMath.mulDiv(uint256(answer), 1 << 192, scale)
+            : FullMath.mulDiv(scale, 1 << 192, uint256(answer));
+        return TickMath.getTickAtSqrtPrice(uint160(FixedPointMathLib.sqrt(priceX192)));
+    }
+
+    function _align(int24 tick) internal pure returns (int24) {
+        int24 r = tick % TICK_SPACING;
+        return r < 0 ? tick - r - TICK_SPACING : tick - r;
     }
 
     function _writeDeployment() internal {
@@ -116,6 +145,7 @@ contract DeployScript is Script {
         vm.serializeAddress(obj, "weth", d.weth);
         vm.serializeAddress(obj, "usdc", d.usdc);
         vm.serializeAddress(obj, "curator", d.curator);
+        vm.serializeAddress(obj, "oracle", oracle);
         string memory json = vm.serializeBool(obj, "wethIsToken0", d.wethIsToken0);
 
         string memory path = string.concat("./deployments/", vm.toString(block.chainid), ".json");

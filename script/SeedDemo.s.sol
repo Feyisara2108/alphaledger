@@ -63,7 +63,7 @@ contract SeedDemoScript is Script {
 
         // 2: shift the range ahead of an ETH drop (good)
         _decide(_ethTick(-1500), _ethTick(300));
-        _trend(-1000, 5);
+        _trend(-400, 4);
 
         // 3: widen far away from where trading happens (bad)
         _decide(_current() - 6000, _current() + 6000);
