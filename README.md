@@ -142,6 +142,7 @@ Covered by tests in `test/Attacks.t.sol` and `test/AlphaLedgerHook.t.sol`:
 - Hook callbacks and `unlockCallback` only accept the PoolManager.
 - The curator can rebalance but **cannot withdraw LP funds**.
 - **Sandwich guard:** deposits, withdrawals and rebalances are refused if the price has moved more than ~2% (200 ticks) within the current block, so an attacker can't push the price to distort a settlement or mint cheap shares.
+- **Chainlink price check:** deposits and rebalances are refused if the pool tick is more than ~6% (600 ticks) from the Chainlink ETH/USD price, or if the feed is older than 25 hours. The same-block guard can't see a price pushed over several blocks; this can. Withdrawals never depend on the oracle, so a stale feed can't lock LP funds.
 - **Reentrancy guard** (transient storage) on deposit, withdraw and rebalance: a token with transfer callbacks can't re-enter the vault. Token transfers use `SafeTransferLib`.
 - Vault inflation via donation can't steal a later depositor's funds (dead shares + value-based share pricing).
 - **No fee farming:** same-range "decisions" are rejected, and settlements triggered by LP deposits/withdrawals are measured but never credited to the curator or used to charge a fee.
@@ -150,7 +151,7 @@ Covered by tests in `test/Attacks.t.sol` and `test/AlphaLedgerHook.t.sol`:
 ## Limitations
 
 - The shadow is marked along the *real* price path. Had the curator's liquidity stayed in the old range, prices and fee shares would differ slightly (a first-order approximation).
-- Settlement and share pricing use the pool price. The same-block guard stops sandwiches, but a manipulation held across several blocks is only made expensive, not impossible; a production version should add a TWAP or oracle check.
+- Settlement and share pricing use the pool price, kept within ~6% of Chainlink. A manipulation inside that band is still possible; a tighter band would also block honest trading on a thin testnet pool.
 - Short decisions are noisy, which is why capacity requires a minimum track record.
 - A decision's alpha covers its own window, which ends at the next liquidity event (rebalance, deposit or withdrawal). Later effects of a move (for example, inventory it accumulated) show up in value added, not in that decision's alpha.
 - Fees are crystallised when paid: a curator who is ahead, gets paid, then falls behind keeps that fee (standard high-water-mark behaviour). A vesting or clawback period would close this.
@@ -210,7 +211,7 @@ forge script script/SeedDemo.s.sol --rpc-url http://127.0.0.1:8545 --broadcast -
 Unichain Sepolia (uses the official v4 PoolManager):
 
 ```bash
-cp .env.example .env   # add PRIVATE_KEY (and optionally CURATOR_PRIVATE_KEY)
+cp .env.example .env   # add PRIVATE_KEY (and optionally CURATOR_PRIVATE_KEY); ORACLE is the Chainlink ETH/USD feed
 source .env
 forge script script/Deploy.s.sol --rpc-url unichain_sepolia --broadcast --slow
 forge script script/SeedDemo.s.sol --rpc-url unichain_sepolia --broadcast --skip-simulation --slow
@@ -218,16 +219,23 @@ forge script script/SeedDemo.s.sol --rpc-url unichain_sepolia --broadcast --skip
 
 `--skip-simulation` is needed because the sandwich guard refuses vault actions after large price moves in the same block, and forge's simulation runs every transaction in one block.
 
-**Tests:** 61 passing (unit, fuzz, invariant, integration, scenario, benchmark, attack, real-data replay) · ~91% line coverage on `src/`.
+**Tests:** 69 passing (unit, fuzz, invariant, integration, scenario, benchmark, attack, real-data replay) · ~91% line coverage on `src/`.
 
 ## Partner integrations
 
-No partner integrations.
+**Chainlink Data Feeds** (ETH / USD on Unichain Sepolia, `0xd9c93081210dFc33326B2af4C2c11848095E6a9a`):
+- [`src/AlphaLedgerHook.sol`](src/AlphaLedgerHook.sol): `oracleTick()` converts the feed's answer into a pool tick; `_checkOracle()` refuses deposits and curator rebalances when the pool is too far from it or the feed is stale.
+- [`src/interfaces/IChainlinkFeed.sol`](src/interfaces/IChainlinkFeed.sol): the `AggregatorV3Interface` functions the hook reads.
+- [`script/Deploy.s.sol`](script/Deploy.s.sol): reads the feed to start the pool at the live ETH price and passes it to the hook.
+- [`test/Oracle.t.sol`](test/Oracle.t.sol): price conversion in both token orders, multi-block manipulation, stale feed, and withdrawals that still work when the oracle doesn't.
+
+**Unichain:** deployed on Unichain Sepolia against the official v4 PoolManager, and the evidence replays real swaps from Unichain mainnet's ETH/USDC v4 pool.
 
 ## Credits
 
 - [Uniswap v4-core](https://github.com/Uniswap/v4-core) and [v4-periphery](https://github.com/Uniswap/v4-periphery): `SqrtPriceMath`, `FullMath`, `TickMath`, `LiquidityAmounts`, hook interfaces and test utilities.
-- [forge-std](https://github.com/foundry-rs/forge-std) and [solmate](https://github.com/transmissions11/solmate): testing framework and mock tokens.
+- [forge-std](https://github.com/foundry-rs/forge-std) and [solmate](https://github.com/transmissions11/solmate): testing framework, mock tokens, `SafeTransferLib` and `FixedPointMathLib.sqrt`.
+- [Chainlink](https://docs.chain.link/data-feeds/api-reference): `AggregatorV3Interface` (the subset in `IChainlinkFeed.sol`).
 
 ## License
 
