@@ -202,8 +202,16 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         uint256 depositValue = AlphaMath.valueInToken1(amount0, amount1, sqrtPriceX96);
         if (valueBefore + depositValue > capacity()) revert CapacityExceeded();
 
-        if (amount0 > 0) SafeTransferLib.safeTransferFrom(ERC20(Currency.unwrap(poolKey.currency0)), msg.sender, address(this), amount0);
-        if (amount1 > 0) SafeTransferLib.safeTransferFrom(ERC20(Currency.unwrap(poolKey.currency1)), msg.sender, address(this), amount1);
+        if (amount0 > 0) {
+            SafeTransferLib.safeTransferFrom(
+                ERC20(Currency.unwrap(poolKey.currency0)), msg.sender, address(this), amount0
+            );
+        }
+        if (amount1 > 0) {
+            SafeTransferLib.safeTransferFrom(
+                ERC20(Currency.unwrap(poolKey.currency1)), msg.sender, address(this), amount1
+            );
+        }
 
         if (totalShares == 0) {
             if (depositValue <= DEAD_SHARES) revert ZeroShares();
@@ -295,7 +303,8 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
 
         uint160 shSqrtLower = TickMath.getSqrtPriceAtTick(shLower);
         uint160 shSqrtUpper = TickMath.getSqrtPriceAtTick(shUpper);
-        uint128 shLiquidity = LiquidityAmounts.getLiquidityForAmounts(sqrtPriceX96, shSqrtLower, shSqrtUpper, bal0, bal1);
+        uint128 shLiquidity =
+            LiquidityAmounts.getLiquidityForAmounts(sqrtPriceX96, shSqrtLower, shSqrtUpper, bal0, bal1);
         (uint256 used0, uint256 used1) =
             AlphaMath.amountsForLiquidity(sqrtPriceX96, shSqrtLower, shSqrtUpper, shLiquidity);
 
@@ -375,12 +384,12 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         return IHooks.beforeInitialize.selector;
     }
 
-    function beforeAddLiquidity(address sender, PoolKey calldata, IPoolManager.ModifyLiquidityParams calldata, bytes calldata)
-        external
-        view
-        onlyPoolManager
-        returns (bytes4)
-    {
+    function beforeAddLiquidity(
+        address sender,
+        PoolKey calldata,
+        IPoolManager.ModifyLiquidityParams calldata,
+        bytes calldata
+    ) external view onlyPoolManager returns (bytes4) {
         if (sender != address(this)) revert OnlyVaultLiquidity();
         return IHooks.beforeAddLiquidity.selector;
     }
@@ -441,7 +450,10 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
 
     function _shadowHoldings(Shadow memory s, uint160 sqrtPriceX96) internal pure returns (uint256, uint256) {
         (uint256 a0, uint256 a1) = AlphaMath.amountsForLiquidity(
-            sqrtPriceX96, TickMath.getSqrtPriceAtTick(s.tickLower), TickMath.getSqrtPriceAtTick(s.tickUpper), s.liquidity
+            sqrtPriceX96,
+            TickMath.getSqrtPriceAtTick(s.tickLower),
+            TickMath.getSqrtPriceAtTick(s.tickUpper),
+            s.liquidity
         );
         return (a0 + s.idle0 + s.fee0, a1 + s.idle1 + s.fee1);
     }
@@ -473,10 +485,7 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         (BalanceDelta delta,) = poolManager.modifyLiquidity(
             poolKey,
             IPoolManager.ModifyLiquidityParams({
-                tickLower: lower,
-                tickUpper: upper,
-                liquidityDelta: liquidityDelta,
-                salt: bytes32(0)
+                tickLower: lower, tickUpper: upper, liquidityDelta: liquidityDelta, salt: bytes32(0)
             }),
             ""
         );

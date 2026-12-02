@@ -53,7 +53,15 @@ contract OracleTest is AlphaLedgerFixture {
         deployCodeTo(
             "AlphaLedgerHook.sol:AlphaLedgerHook",
             abi.encode(
-                manager, curator, int24(-600), int24(600), uint256(2000), uint256(1_000_000e18), address(feed), quotesToken0, int24(600)
+                manager,
+                curator,
+                int24(-600),
+                int24(600),
+                uint256(2000),
+                uint256(1_000_000e18),
+                address(feed),
+                quotesToken0,
+                int24(600)
             ),
             flags
         );

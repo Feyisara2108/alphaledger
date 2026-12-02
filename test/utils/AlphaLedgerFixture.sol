@@ -33,7 +33,21 @@ abstract contract AlphaLedgerFixture is Test, Deployers {
                     | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG
             ) ^ (0x4444 << 144)
         );
-        deployCodeTo("AlphaLedgerHook.sol:AlphaLedgerHook", abi.encode(manager, curator, int24(-600), int24(600), uint256(2000), uint256(1_000_000e18), address(0), false, int24(0)), flags);
+        deployCodeTo(
+            "AlphaLedgerHook.sol:AlphaLedgerHook",
+            abi.encode(
+                manager,
+                curator,
+                int24(-600),
+                int24(600),
+                uint256(2000),
+                uint256(1_000_000e18),
+                address(0),
+                false,
+                int24(0)
+            ),
+            flags
+        );
         hook = AlphaLedgerHook(flags);
 
         key = PoolKey(currency0, currency1, 3000, 60, IHooks(address(hook)));
@@ -125,5 +139,4 @@ abstract contract AlphaLedgerFixture is Test, Deployers {
         h = AlphaLedgerHook(flags);
         manager.initialize(PoolKey(currency0, currency1, 3000, 60, IHooks(flags)), SQRT_PRICE_1_1);
     }
-
 }

@@ -97,7 +97,6 @@ contract AlphaMathTest is Test {
         harness = new AlphaMathHarness();
     }
 
-
     function test_belowRange_isAllToken0() public view {
         uint160 price = TickMath.getSqrtPriceAtTick(-1200);
         (uint256 a0, uint256 a1) = AlphaMath.amountsForLiquidity(price, lower, upper, L);
@@ -130,7 +129,6 @@ contract AlphaMathTest is Test {
         harness.amounts(lower, upper, lower, L);
     }
 
-
     function test_valueAtPriceOne_isSimpleSum() public pure {
         uint160 one = uint160(FixedPoint96.Q96);
         assertEq(AlphaMath.valueInToken1(5e18, 7e18, one), 12e18);
@@ -141,7 +139,6 @@ contract AlphaMathTest is Test {
         uint160 two = uint160(2 * FixedPoint96.Q96);
         assertEq(AlphaMath.valueInToken1(3e18, 1e18, two), 13e18);
     }
-
 
     function testFuzz_amountsBoundedByRangeExtremes(int24 tick) public view {
         tick = int24(bound(tick, TickMath.MIN_TICK, TickMath.MAX_TICK));

@@ -23,7 +23,13 @@ contract Handler is Test {
     address curator;
     address[3] public lps;
 
-    constructor(AlphaLedgerHook _hook, IPoolManager _manager, PoolSwapTest _router, PoolKey memory _key, address _curator) {
+    constructor(
+        AlphaLedgerHook _hook,
+        IPoolManager _manager,
+        PoolSwapTest _router,
+        PoolKey memory _key,
+        address _curator
+    ) {
         hook = _hook;
         manager = _manager;
         router = _router;

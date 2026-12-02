@@ -16,9 +16,8 @@ library HookAddressMiner {
         bytes32 initCodeHash = keccak256(abi.encodePacked(creationCode, constructorArgs));
         for (uint256 i; i < MAX_LOOP; i++) {
             salt = bytes32(i);
-            hookAddress = address(
-                uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), deployer, salt, initCodeHash))))
-            );
+            hookAddress =
+                address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), deployer, salt, initCodeHash)))));
             if (uint160(hookAddress) & FLAG_MASK == flags && hookAddress.code.length == 0) {
                 return (hookAddress, salt);
             }

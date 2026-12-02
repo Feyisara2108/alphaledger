@@ -93,7 +93,9 @@ contract ReplayTest is Test, Deployers {
             vm.roll(block.number + 1);
             if (style != Style.Passive) _curate(style, half, i);
             _move(_tickAt(i));
-            if (exporting && (i % 40 == 0 || i == steps - 1)) _write(string.concat("p,", vm.toString(i), ",", vm.toString(_tickAt(i))));
+            if (exporting && (i % 40 == 0 || i == steps - 1)) {
+                _write(string.concat("p,", vm.toString(i), ",", vm.toString(_tickAt(i))));
+            }
         }
 
         // an LP action settles the last open decision
@@ -121,12 +123,25 @@ contract ReplayTest is Test, Deployers {
         );
         uint256 never = AlphaMath.valueInToken1(a0 + i0 + f0, a1 + i1 + f1, sqrtPriceX96);
         string memory values = string.concat(
-            vm.toString(_vaultValue()), ",", vm.toString(never), ",", vm.toString(_valueAt(DEPOSIT, DEPOSIT)), ",",
+            vm.toString(_vaultValue()),
+            ",",
+            vm.toString(never),
+            ",",
+            vm.toString(_valueAt(DEPOSIT, DEPOSIT)),
+            ",",
             vm.toString(_twinValue())
         );
         string memory record = string.concat(
-            vm.toString(hook.lastAlpha()), ",", vm.toString(hook.cumulativeAlpha()), ",", vm.toString(hook.valueAdded()), ",",
-            vm.toString(hook.curatorDecisions()), ",", vm.toString(hook.winningDecisions()), ",",
+            vm.toString(hook.lastAlpha()),
+            ",",
+            vm.toString(hook.cumulativeAlpha()),
+            ",",
+            vm.toString(hook.valueAdded()),
+            ",",
+            vm.toString(hook.curatorDecisions()),
+            ",",
+            vm.toString(hook.winningDecisions()),
+            ",",
             vm.toString(hook.sharesOf(curator) * 1_000_000 / hook.totalShares())
         );
         return string.concat(values, ",", record);
@@ -158,8 +173,17 @@ contract ReplayTest is Test, Deployers {
             // d,step,tick,newLower,newUpper,credited,<state>
             _write(
                 string.concat(
-                    "d,", vm.toString(step), ",", vm.toString(tick), ",", vm.toString(newLower), ",", vm.toString(newUpper), ",",
-                    hook.curatorDecisions() > before ? "1," : "0,", _state()
+                    "d,",
+                    vm.toString(step),
+                    ",",
+                    vm.toString(tick),
+                    ",",
+                    vm.toString(newLower),
+                    ",",
+                    vm.toString(newUpper),
+                    ",",
+                    hook.curatorDecisions() > before ? "1," : "0,",
+                    _state()
                 )
             );
         }
@@ -195,7 +219,9 @@ contract ReplayTest is Test, Deployers {
         );
         deployCodeTo(
             "AlphaLedgerHook.sol:AlphaLedgerHook",
-            abi.encode(manager, curator, lower, upper, uint256(2000), uint256(1_000_000e18), address(0), false, int24(0)),
+            abi.encode(
+                manager, curator, lower, upper, uint256(2000), uint256(1_000_000e18), address(0), false, int24(0)
+            ),
             flags
         );
         hook = AlphaLedgerHook(flags);
@@ -258,8 +284,10 @@ contract ReplayTest is Test, Deployers {
     }
 
     function _openTwin() internal {
-        twinLiquidity = LiquidityAmounts.getLiquidityForAmounts(SQRT_PRICE_1_1, _sqrtMin(), _sqrtMax(), DEPOSIT, DEPOSIT);
-        (uint256 used0, uint256 used1) = AlphaMath.amountsForLiquidity(SQRT_PRICE_1_1, _sqrtMin(), _sqrtMax(), twinLiquidity);
+        twinLiquidity =
+            LiquidityAmounts.getLiquidityForAmounts(SQRT_PRICE_1_1, _sqrtMin(), _sqrtMax(), DEPOSIT, DEPOSIT);
+        (uint256 used0, uint256 used1) =
+            AlphaMath.amountsForLiquidity(SQRT_PRICE_1_1, _sqrtMin(), _sqrtMax(), twinLiquidity);
         twinIdle0 = DEPOSIT - used0;
         twinIdle1 = DEPOSIT - used1;
     }
