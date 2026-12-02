@@ -180,7 +180,7 @@ contract AttacksTest is AlphaLedgerFixture {
         );
         deployCodeTo(
             "AlphaLedgerHook.sol:AlphaLedgerHook",
-            abi.encode(manager, curator, int24(-600), int24(600), uint256(2000), uint256(1_000_000e18)),
+            abi.encode(manager, curator, int24(-600), int24(600), uint256(2000), uint256(1_000_000e18), address(0), false, int24(0)),
             flags
         );
         AlphaLedgerHook target = AlphaLedgerHook(flags);
@@ -198,7 +198,7 @@ contract AttacksTest is AlphaLedgerFixture {
 
     function test_zeroCuratorRejected() public {
         vm.expectRevert(AlphaLedgerHook.ZeroAddress.selector);
-        new AlphaLedgerHook(manager, address(0), -600, 600, 2000, 1e18);
+        new AlphaLedgerHook(manager, address(0), -600, 600, 2000, 1e18, AlphaLedgerHook.OracleConfig(address(0), false, 0));
     }
 
     function _fund(address who, uint256 amount) internal {

@@ -195,7 +195,7 @@ contract ReplayTest is Test, Deployers {
         );
         deployCodeTo(
             "AlphaLedgerHook.sol:AlphaLedgerHook",
-            abi.encode(manager, curator, lower, upper, uint256(2000), uint256(1_000_000e18)),
+            abi.encode(manager, curator, lower, upper, uint256(2000), uint256(1_000_000e18), address(0), false, int24(0)),
             flags
         );
         hook = AlphaLedgerHook(flags);

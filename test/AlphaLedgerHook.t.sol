@@ -139,7 +139,7 @@ contract AlphaLedgerHookTest is AlphaLedgerFixture {
 
     function test_feeCapEnforced() public {
         vm.expectRevert();
-        new AlphaLedgerHook(manager, curator, -600, 600, 3001, 1e18);
+        new AlphaLedgerHook(manager, curator, -600, 600, 3001, 1e18, AlphaLedgerHook.OracleConfig(address(0), false, 0));
     }
 
     // ---- reputation / capacity ----
@@ -176,7 +176,7 @@ contract AlphaLedgerHookTest is AlphaLedgerFixture {
                     | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG
             ) ^ (0x5555 << 144)
         );
-        deployCodeTo("AlphaLedgerHook.sol:AlphaLedgerHook", abi.encode(manager, curator, int24(-600), int24(600), uint256(2000), uint256(1_000_000e18)), flags);
+        deployCodeTo("AlphaLedgerHook.sol:AlphaLedgerHook", abi.encode(manager, curator, int24(-600), int24(600), uint256(2000), uint256(1_000_000e18), address(0), false, int24(0)), flags);
         PoolKey memory dyn = PoolKey(currency0, currency1, LPFeeLibrary.DYNAMIC_FEE_FLAG, 60, IHooks(flags));
         vm.expectRevert();
         manager.initialize(dyn, SQRT_PRICE_1_1);

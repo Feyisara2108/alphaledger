@@ -16,7 +16,10 @@ import {BeforeSwapDelta, BeforeSwapDeltaLibrary} from "@uniswap/v4-core/src/type
 import {LiquidityAmounts} from "@uniswap/v4-periphery/src/libraries/LiquidityAmounts.sol";
 import {ERC20} from "solmate/src/tokens/ERC20.sol";
 import {SafeTransferLib} from "solmate/src/utils/SafeTransferLib.sol";
+import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
+import {FixedPointMathLib} from "solmate/src/utils/FixedPointMathLib.sol";
 import {AlphaMath} from "./libraries/AlphaMath.sol";
+import {IChainlinkFeed} from "./interfaces/IChainlinkFeed.sol";
 
 contract AlphaLedgerHook is IHooks, IUnlockCallback {
     using StateLibrary for IPoolManager;
@@ -40,6 +43,8 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
     error PriceManipulated();
     error Reentrancy();
     error ZeroAddress();
+    error OracleStale();
+    error PriceOffOracle();
 
     event DecisionOpened(
         uint256 indexed id, int24 tickLower, int24 tickUpper, int24 shadowLower, int24 shadowUpper, uint128 liquidity
@@ -49,6 +54,13 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
     event Withdraw(address indexed owner, uint256 amount0, uint256 amount1, uint256 shares);
     event PerformanceFeePaid(uint256 feeValue, uint256 shares, int256 highWaterMark);
     event ReputationUpdated(uint256 curatorDecisions, uint256 winningDecisions, uint256 capacity);
+
+    // feed: Chainlink price of one token in the other (e.g. ETH / USD); address(0) turns the check off
+    struct OracleConfig {
+        address feed;
+        bool quotesToken0;
+        int24 maxDeviation;
+    }
 
     struct Shadow {
         int24 tickLower;
@@ -68,12 +80,17 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
     int24 public constant MAX_TICK_DEVIATION = 200;
     // transient slot holding the pool price right before a swap
     uint256 internal constant PRE_SWAP_PRICE_SLOT = 0x8c1e1f5d4b6a1f3c7a2e9d0b5c4f3e2a1d0c9b8a7f6e5d4c3b2a1908f7e6d5c4;
+    // Chainlink's ETH / USD heartbeat is 24h; allow an hour of slack
+    uint256 public constant ORACLE_MAX_AGE = 25 hours;
     uint256 internal constant LOCK_SLOT = 0x3b1f6a0e2d9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a;
 
     IPoolManager public immutable poolManager;
     address public immutable curator;
     uint256 public immutable performanceFeeBps;
     uint256 public immutable baseCapacity;
+    address public immutable oracle;
+    bool public immutable oracleQuotesToken0;
+    int24 public immutable maxOracleDeviation;
 
     PoolKey public poolKey;
     bool public poolBound;
@@ -100,6 +117,10 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
     uint64 public observedBlock;
     int24 public blockStartTick;
 
+    uint8 internal decimals0;
+    uint8 internal decimals1;
+    uint8 internal feedDecimals;
+
     uint256 public totalShares;
     mapping(address => uint256) public sharesOf;
 
@@ -109,7 +130,8 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         int24 _tickLower,
         int24 _tickUpper,
         uint256 _performanceFeeBps,
-        uint256 _baseCapacity
+        uint256 _baseCapacity,
+        OracleConfig memory _oracle
     ) {
         if (_performanceFeeBps > MAX_FEE_BPS) revert InvalidFee();
         if (_curator == address(0)) revert ZeroAddress();
@@ -117,6 +139,9 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         curator = _curator;
         performanceFeeBps = _performanceFeeBps;
         baseCapacity = _baseCapacity;
+        oracle = _oracle.feed;
+        oracleQuotesToken0 = _oracle.quotesToken0;
+        maxOracleDeviation = _oracle.maxDeviation;
         tickLower = _tickLower;
         tickUpper = _tickUpper;
         passive.tickLower = _tickLower;
@@ -168,6 +193,7 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
     function deposit(uint256 amount0, uint256 amount1) external nonReentrant returns (uint256 shares) {
         if (!poolBound) revert PoolNotBound();
         _checkPrice();
+        _checkOracle();
         _closeDecision();
 
         uint160 sqrtPriceX96 = _sqrtPrice();
@@ -231,6 +257,7 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         // a no-op "decision" would let a curator farm wins from rounding dust
         if (newLower == tickLower && newUpper == tickUpper) revert SameRange();
         _checkPrice();
+        _checkOracle();
 
         _closeDecision();
         int24 oldLower = tickLower;
@@ -340,6 +367,11 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         _checkTicks(tickLower, tickUpper, key.tickSpacing);
         poolKey = key;
         poolBound = true;
+        if (oracle != address(0)) {
+            decimals0 = ERC20(Currency.unwrap(key.currency0)).decimals();
+            decimals1 = ERC20(Currency.unwrap(key.currency1)).decimals();
+            feedDecimals = IChainlinkFeed(oracle).decimals();
+        }
         return IHooks.beforeInitialize.selector;
     }
 
@@ -473,6 +505,34 @@ contract AlphaLedgerHook is IHooks, IUnlockCallback {
         (, int24 tick,,) = poolManager.getSlot0(poolKey.toId());
         int24 moved = tick - blockStartTick;
         if (moved > MAX_TICK_DEVIATION || moved < -MAX_TICK_DEVIATION) revert PriceManipulated();
+    }
+
+    // the Chainlink price expressed as a pool tick
+    function oracleTick() public view returns (int24) {
+        (, int256 answer,, uint256 updatedAt,) = IChainlinkFeed(oracle).latestRoundData();
+        if (answer <= 0 || block.timestamp > updatedAt + ORACLE_MAX_AGE) revert OracleStale();
+        uint256 num;
+        uint256 den;
+        if (oracleQuotesToken0) {
+            num = uint256(answer) * 10 ** decimals1;
+            den = 10 ** (uint256(feedDecimals) + decimals0);
+        } else {
+            num = 10 ** (uint256(feedDecimals) + decimals1);
+            den = uint256(answer) * 10 ** decimals0;
+        }
+        uint256 sqrtPriceX96 = FixedPointMathLib.sqrt(FullMath.mulDiv(num, 1 << 192, den));
+        if (sqrtPriceX96 < TickMath.MIN_SQRT_PRICE) sqrtPriceX96 = TickMath.MIN_SQRT_PRICE;
+        if (sqrtPriceX96 >= TickMath.MAX_SQRT_PRICE) sqrtPriceX96 = TickMath.MAX_SQRT_PRICE - 1;
+        return TickMath.getTickAtSqrtPrice(uint160(sqrtPriceX96));
+    }
+
+    // the same-block guard can't see a price pushed over several blocks, so new money and new
+    // decisions also need the pool near Chainlink; withdrawals skip this so a bad feed never locks funds
+    function _checkOracle() internal view {
+        if (oracle == address(0)) return;
+        (, int24 tick,,) = poolManager.getSlot0(poolKey.toId());
+        int24 diff = tick - oracleTick();
+        if (diff > maxOracleDeviation || diff < -maxOracleDeviation) revert PriceOffOracle();
     }
 
     function _sqrtPrice() internal view returns (uint160 sqrtPriceX96) {
