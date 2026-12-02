@@ -48,11 +48,11 @@ export function Evidence() {
           </div>
           <div className="grid-4">
             <div className="card">
-              <span className="stat-value">69</span>
+              <span className="stat-value">92</span>
               <span className="stat-label">tests passing</span>
             </div>
             <div className="card">
-              <span className="stat-value">91.5%</span>
+              <span className="stat-value">98%</span>
               <span className="stat-label">line coverage of the hook</span>
             </div>
             <div className="card">
@@ -236,7 +236,7 @@ export function Evidence() {
           </div>
           <div className="code">{`git clone --recurse-submodules https://github.com/Feyisara2108/alphaledger
 cd alphaledger
-forge test                                   # all 69 tests
+forge test                                   # all 92 tests
 forge test --match-contract ReplayTest -vv   # the real week`}</div>
           <p style={{ marginTop: 20 }}>
             <a className="link-arrow" href={`${REPO}/src/AlphaLedgerHook.sol`} target="_blank" rel="noreferrer">

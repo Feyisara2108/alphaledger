@@ -101,8 +101,8 @@ export function Story() {
                 <span>real swaps replayed</span>
               </div>
               <div>
-                <b>69</b>
-                <span>tests · 91.5% lines</span>
+                <b>92</b>
+                <span>tests · 98% lines</span>
               </div>
               <div>
                 <b>~10 wei</b>

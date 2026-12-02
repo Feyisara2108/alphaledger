@@ -165,13 +165,14 @@ Covered by tests in `test/Attacks.t.sol` and `test/AlphaLedgerHook.t.sol`:
 src/
   AlphaLedgerHook.sol      hook + vault: deposits, decisions, shadow tracking, fees, reputation
   libraries/AlphaMath.sol  position amounts, valuation, shadow fee per swap
+  interfaces/IChainlinkFeed.sol  the Chainlink feed functions the hook reads
 backtest/
   fetch_swaps.py           downloads real swaps from the Unichain v4 ETH/USDC pool
   prepare_path.py          turns them into the price path the replay reads
   data/                    the downloaded swaps and the packed path
 frontend/                  story, evidence, replay explorer and live vault app
 script/
-  Deploy.s.sol             deploys mock WETH/USDC, mines the hook address, creates the pool
+  Deploy.s.sol             deploys mock WETH/USDC, mines the hook address, creates the pool at the Chainlink price
   SeedDemo.s.sol           replays the demo story
 test/
   AlphaMath.t.sol          unit + fuzz tests for the math
@@ -182,6 +183,8 @@ test/
   Fuzz.t.sol               fuzzed measurement accuracy and round trips
   Invariants.t.sol         random LPs, traders and curator moves; accounting invariants
   Attacks.t.sol            adversarial tests
+  Oracle.t.sol             Chainlink price check: conversion, manipulation, stale feed
+  EdgeCases.t.sol          unbound pool, dust, full exit and re-entry, bad ranges, unused callbacks
 ```
 
 ## Run it
@@ -219,7 +222,7 @@ forge script script/SeedDemo.s.sol --rpc-url unichain_sepolia --broadcast --skip
 
 `--skip-simulation` is needed because the sandwich guard refuses vault actions after large price moves in the same block, and forge's simulation runs every transaction in one block.
 
-**Tests:** 69 passing (unit, fuzz, invariant, integration, scenario, benchmark, attack, real-data replay) · ~91% line coverage on `src/`.
+**Tests:** 92 passing (unit, fuzz, invariant, integration, scenario, benchmark, attack, oracle, edge-case, real-data replay) · 98% line and 100% function coverage on the hook, 100% on `AlphaMath`.
 
 ## Partner integrations
 
