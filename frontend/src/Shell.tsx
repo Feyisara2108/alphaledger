@@ -122,6 +122,9 @@ export function Shell() {
               <a href="https://docs.uniswap.org/contracts/v4/overview" target="_blank" rel="noreferrer">
                 Uniswap v4 ↗
               </a>
+              <a href="https://docs.chain.link/data-feeds" target="_blank" rel="noreferrer">
+                Chainlink Data Feeds ↗
+              </a>
               <a href="https://www.unichain.org" target="_blank" rel="noreferrer">
                 Unichain ↗
               </a>
@@ -146,6 +149,9 @@ export function Shell() {
               ) : (
                 <span className="soon">Hook · Unichain Sepolia (deploying)</span>
               )}
+              <a href="https://sepolia.uniscan.xyz/address/0xd9c93081210dFc33326B2af4C2c11848095E6a9a" target="_blank" rel="noreferrer">
+                Chainlink ETH/USD · Unichain Sepolia ↗
+              </a>
               <a href="https://uniscan.xyz/address/0x1F98400000000000000000000000000000000004" target="_blank" rel="noreferrer">
                 Data source · Unichain ETH/USDC ↗
               </a>

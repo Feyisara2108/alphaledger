@@ -15,6 +15,7 @@ const SECURITY = [
   ["Only the PoolManager", "Hook callbacks and unlockCallback reject every other caller."],
   ["Curator can't take funds", "The curator can move liquidity but can't withdraw LP money."],
   ["Sandwich guard", "Vault actions are refused after a >2% price move inside the same block. The largest real one-block move in the replayed week was 0.8%."],
+  ["Chainlink price check", "Deposits and curator moves are refused if the pool is more than ~6% from the Chainlink ETH/USD price, or if the feed is stale. This catches manipulation held over several blocks. Withdrawals never depend on the oracle."],
   ["Reentrancy guard", "Transient-storage lock on deposit, withdraw and rebalance, tested with a malicious callback token."],
   ["Inflation attack", "Dead shares and value-based pricing keep a later depositor's funds safe from donation tricks."],
   ["No fee farming", "Same-range moves are rejected; LP deposits and withdrawals never trigger a fee."],
@@ -22,7 +23,7 @@ const SECURITY = [
 
 const LIMITS = [
   "Shadows are marked along the real price path. With the curator's liquidity elsewhere, prices and fee shares would differ slightly.",
-  "Pricing uses the pool price. The same-block guard stops sandwiches; a manipulation held over several blocks is made costly, not impossible. Production would add a TWAP or oracle check.",
+  "Settlement uses the pool price, checked against Chainlink within ~6%. A manipulation smaller than that band is still possible; a tighter band would also block honest trading on a thin testnet pool.",
   "Fees are crystallised when paid. A curator who is ahead, gets paid, then falls behind keeps that fee, as with any high-water mark.",
   "The vault never swaps, so after the price leaves the range it holds one token. Value added captures this cost.",
   "In the replay, prices follow the real path through arbitrage. Real pools also see uninformed flow, which adds fees for every curator equally.",
@@ -47,7 +48,7 @@ export function Evidence() {
           </div>
           <div className="grid-4">
             <div className="card">
-              <span className="stat-value">61</span>
+              <span className="stat-value">69</span>
               <span className="stat-label">tests passing</span>
             </div>
             <div className="card">
@@ -235,7 +236,7 @@ export function Evidence() {
           </div>
           <div className="code">{`git clone --recurse-submodules https://github.com/Feyisara2108/alphaledger
 cd alphaledger
-forge test                                   # all 61 tests
+forge test                                   # all 69 tests
 forge test --match-contract ReplayTest -vv   # the real week`}</div>
           <p style={{ marginTop: 20 }}>
             <a className="link-arrow" href={`${REPO}/src/AlphaLedgerHook.sol`} target="_blank" rel="noreferrer">

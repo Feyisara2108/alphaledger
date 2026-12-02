@@ -21,6 +21,7 @@ export interface Deployment {
   weth: Address;
   usdc: Address;
   curator: Address;
+  oracle?: Address;
   wethIsToken0: boolean;
 }
 
@@ -120,6 +121,8 @@ export const hookAbi = parseAbi([
   "event PerformanceFeePaid(uint256 feeValue, uint256 shares, int256 highWaterMark)",
   "error NotCurator()",
   "error PriceManipulated()",
+  "error PriceOffOracle()",
+  "error OracleStale()",
   "error CapacityExceeded()",
   "error SameRange()",
   "error InvalidTicks()",

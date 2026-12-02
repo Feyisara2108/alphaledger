@@ -161,6 +161,8 @@ function errorMessage(e: unknown): string {
       const name = revert.data.errorName;
       const help: Record<string, string> = {
         PriceManipulated: "The price moved more than 2% in this block. Wait a few seconds and try again.",
+        PriceOffOracle: "The pool price is too far from the Chainlink ETH/USD price. Trade it back toward the market price first.",
+        OracleStale: "The Chainlink price feed is out of date, so new deposits and moves are paused. Withdrawals still work.",
         NotCurator: "Only the curator can rebalance.",
         SameRange: "That's already the current range.",
         CapacityExceeded: "The vault is at its capacity for this curator's track record.",
