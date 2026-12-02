@@ -4,10 +4,10 @@ import type { Run, Style } from "../lib/replay";
 import { pct, signClass } from "../lib/format";
 
 const DEMO = [
-  { n: 1, what: "Concentrate around active trading", alpha: 0.379 },
-  { n: 2, what: "Shift the range ahead of an ETH drop", alpha: 1.494 },
-  { n: 3, what: "Widen far from where trading happens", alpha: -0.131 },
-  { n: 4, what: "Re-concentrate around the new price", alpha: 0.264 },
+  { n: 1, what: "Concentrate around active trading", alpha: 0.253 },
+  { n: 2, what: "Shift the range ahead of an ETH drop", alpha: 0.053 },
+  { n: 3, what: "Widen far from where trading happens", alpha: -0.13 },
+  { n: 4, what: "Re-concentrate around the new price", alpha: 0.55 },
 ];
 
 function ShadowSketch() {
@@ -139,7 +139,7 @@ export function Story() {
             </table>
             <div className="book-foot">
               <span>Value added vs. never acting</span>
-              <span className="gain">+0.520 WETH · paid</span>
+              <span className="gain">+0.663 WETH · paid</span>
             </div>
           </div>
         </div>
@@ -212,8 +212,8 @@ afterSwap   shadow.fee += fee(path)
               </div>
               <div className="code">{`alpha = value(vault) − value(shadow)
 
-  #2  shift ahead of the drop   +1.494
-  #3  widen away from trading   −0.131`}</div>
+  #3  widen away from trading      −0.130
+  #4  re-centre on the new price   +0.550`}</div>
             </div>
 
             <div className="act">

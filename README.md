@@ -99,17 +99,28 @@ The curator shifts the range ahead of an ~18% price drop. (`test_bearMarket_hodl
 | **HODL benchmark verdict** | **−0.79: "bad curator"** |
 | **AlphaLedger verdict** | **+0.76: the decision added value, and the curator is paid for it** |
 
-### Demo history (local chain)
-`script/SeedDemo.s.sol` replays two LPs, trading, and five curator decisions on a WETH/USDC pool:
+### Live demo (Unichain Sepolia)
+`script/SeedDemo.s.sol` ran an LP deposit, trading, and five curator decisions on the deployed vault, with every deposit and decision checked against Chainlink:
 
 | Decision | Alpha (WETH) |
 |---|---|
-| Concentrate around active trading | +0.379 |
-| Shift the range ahead of an ETH drop | +1.494 |
-| Widen far from where trading happens | −0.131 |
-| Re-concentrate around the new price | +0.264 |
+| Concentrate around active trading | +0.253 |
+| Shift the range ahead of an ETH drop | +0.053 |
+| Widen far from where trading happens | −0.130 |
+| Re-concentrate around the new price | +0.550 |
 
-3 of 4 winning. The decisions sum to +2.01 WETH; measured against the never-acted vault the curator added **+0.52 WETH**, so it is paid on that and unlocks 4× capacity.
+3 of 4 winning. Measured against the never-acted vault the curator added **+0.663 WETH**, so it is paid on that and unlocks 4× capacity. The fifth decision is left open so the app shows a live one.
+
+## Deployment (Unichain Sepolia)
+
+| Contract | Address |
+|---|---|
+| AlphaLedgerHook (hook + vault) | [`0x2ae610528e3A427734Ab65fA95AfF340E44D6AC0`](https://sepolia.uniscan.xyz/address/0x2ae610528e3A427734Ab65fA95AfF340E44D6AC0) |
+| Uniswap v4 PoolManager | [`0x00B036B58a818B1BC34d502D3fE730Db729e62AC`](https://sepolia.uniscan.xyz/address/0x00B036B58a818B1BC34d502D3fE730Db729e62AC) |
+| Chainlink ETH / USD feed | [`0xd9c93081210dFc33326B2af4C2c11848095E6a9a`](https://sepolia.uniscan.xyz/address/0xd9c93081210dFc33326B2af4C2c11848095E6a9a) |
+| Mock WETH | [`0xE1Ebe75B3B24608d84a73C545626D766CCc66de2`](https://sepolia.uniscan.xyz/address/0xE1Ebe75B3B24608d84a73C545626D766CCc66de2) |
+| Mock USDC | [`0x3c038AB442205b393fe8c219E86e59F8B7E4d54a`](https://sepolia.uniscan.xyz/address/0x3c038AB442205b393fe8c219E86e59F8B7E4d54a) |
+| Swap router (PoolSwapTest) | [`0x32964a207070616B6daE21513A2AcAfb223aa713`](https://sepolia.uniscan.xyz/address/0x32964a207070616B6daE21513A2AcAfb223aa713) |
 
 ## How it compares
 
