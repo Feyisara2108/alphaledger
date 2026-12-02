@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { STYLES, loadAllRuns } from "../lib/replay";
 import type { Run, Style } from "../lib/replay";
 import { pct, signClass } from "../lib/format";
-import { Identicon } from "../components/Pixel";
 
 const DEMO = [
   { n: 1, what: "Concentrate around active trading", alpha: 0.379 },
@@ -279,7 +278,6 @@ capacity = 2× or 4× when proven`}</div>
                               fontWeight: 600,
                             }}
                           >
-                            <Identicon seed={s.id} />
                             {s.name}
                           </a>
                         </td>

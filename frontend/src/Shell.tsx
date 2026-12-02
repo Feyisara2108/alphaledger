@@ -3,7 +3,7 @@ import { Story } from "./pages/Story";
 import { Evidence } from "./pages/Evidence";
 import { Explorer } from "./pages/Explorer";
 import { Vault } from "./pages/Vault";
-import { Logo } from "./components/Pixel";
+import { Logo } from "./components/Logo";
 import { findDeployment } from "./lib/chain";
 
 const ROUTES = [
