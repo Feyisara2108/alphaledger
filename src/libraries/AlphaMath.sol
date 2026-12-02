@@ -68,16 +68,4 @@ library AlphaMath {
             fee1 = FullMath.mulDiv(in1, feePips, PIPS - feePips);
         }
     }
-
-    // composition from the pool price, valued at a separate (settlement) price
-    function positionValue(
-        uint160 sqrtPriceX96,
-        uint160 sqrtLowerX96,
-        uint160 sqrtUpperX96,
-        uint128 liquidity,
-        uint160 sqrtValuationX96
-    ) internal pure returns (uint256) {
-        (uint256 amount0, uint256 amount1) = amountsForLiquidity(sqrtPriceX96, sqrtLowerX96, sqrtUpperX96, liquidity);
-        return valueInToken1(amount0, amount1, sqrtValuationX96);
-    }
 }
