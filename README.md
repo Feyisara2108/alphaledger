@@ -4,6 +4,8 @@
 
 > UHI11 Hookathon · Theme: Active Management and Curated Liquidity
 
+**Live app:** [alphaledger-topaz.vercel.app](https://alphaledger-topaz.vercel.app) · **Slides:** [alphaledger-topaz.vercel.app/#/deck](https://alphaledger-topaz.vercel.app/#/deck) · **Hook on Unichain Sepolia:** [`0x2ae6…6AC0`](https://sepolia.uniscan.xyz/address/0x2ae610528e3A427734Ab65fA95AfF340E44D6AC0)
+
 AlphaLedger is a Uniswap v4 hook that measures the value of **every curator decision** on-chain, pays curators only for the value they add over doing nothing, and lets capital flow to the curators who earn it.
 
 Other curator-scoring designs ask *"did the vault beat a benchmark?"* AlphaLedger asks *"which of the curator's decisions helped, and which hurt?"*, and needs no benchmark to answer.
@@ -134,7 +136,7 @@ The curator shifts the range ahead of an ~18% price drop. (`test_bearMarket_hodl
 
 ## Frontend
 
-`frontend/` (Vite + React + viem) has four pages:
+`frontend/` (Vite + React + viem), live at [alphaledger-topaz.vercel.app](https://alphaledger-topaz.vercel.app), has four pages and a slide deck (`#/deck`, arrow keys to move):
 
 - **Story:** how AlphaLedger works, in four steps.
 - **Evidence:** every result above, with the tests behind it.
