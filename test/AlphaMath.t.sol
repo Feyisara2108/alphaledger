@@ -12,6 +12,14 @@ contract AlphaMathHarness {
     function amounts(uint160 p, uint160 lo, uint160 hi, uint128 l) external pure returns (uint256, uint256) {
         return AlphaMath.amountsForLiquidity(p, lo, hi, l);
     }
+
+    function fee(uint160 a, uint160 b, uint160 lo, uint160 hi, uint128 l, uint24 f)
+        external
+        pure
+        returns (uint256, uint256)
+    {
+        return AlphaMath.shadowFee(a, b, lo, hi, l, f);
+    }
 }
 
 contract ShadowFeeTest is Test {
@@ -162,5 +170,14 @@ contract AlphaMathTest is Test {
 
         assertGe(a0Low, a0High, "token0 decreases as price rises");
         assertLe(a1Low, a1High, "token1 increases as price rises");
+    }
+
+    function test_shadowFeeRejectsBadInputs() public {
+        uint160 lo = TickMath.getSqrtPriceAtTick(-600);
+        uint160 hi = TickMath.getSqrtPriceAtTick(600);
+        vm.expectRevert(AlphaMath.InvalidRange.selector);
+        harness.fee(lo, hi, hi, lo, 1e18, 3000);
+        vm.expectRevert(AlphaMath.InvalidFee.selector);
+        harness.fee(lo, hi, lo, hi, 1e18, 1_000_000);
     }
 }
