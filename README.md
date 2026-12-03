@@ -117,7 +117,7 @@ The curator shifts the range ahead of an ~18% price drop. (`test_bearMarket_hodl
 
 | Contract | Address |
 |---|---|
-| AlphaLedgerHook (hook + vault) | [`0x2ae610528e3A427734Ab65fA95AfF340E44D6AC0`](https://sepolia.uniscan.xyz/address/0x2ae610528e3A427734Ab65fA95AfF340E44D6AC0) |
+| AlphaLedgerHook (hook + vault) | [`0x2ae610528e3A427734Ab65fA95AfF340E44D6AC0`](https://sepolia.uniscan.xyz/address/0x2ae610528e3A427734Ab65fA95AfF340E44D6AC0), source [verified on Sourcify](https://repo.sourcify.dev/1301/0x2ae610528e3A427734Ab65fA95AfF340E44D6AC0) (exact match) |
 | Uniswap v4 PoolManager | [`0x00B036B58a818B1BC34d502D3fE730Db729e62AC`](https://sepolia.uniscan.xyz/address/0x00B036B58a818B1BC34d502D3fE730Db729e62AC) |
 | Chainlink ETH / USD feed | [`0xd9c93081210dFc33326B2af4C2c11848095E6a9a`](https://sepolia.uniscan.xyz/address/0xd9c93081210dFc33326B2af4C2c11848095E6a9a) |
 | Mock WETH | [`0xE1Ebe75B3B24608d84a73C545626D766CCc66de2`](https://sepolia.uniscan.xyz/address/0xE1Ebe75B3B24608d84a73C545626D766CCc66de2) |
