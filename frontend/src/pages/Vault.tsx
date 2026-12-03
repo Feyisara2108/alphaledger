@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { BaseError, ContractFunctionRevertedError, formatUnits, maxUint256, parseUnits, type Address, type PublicClient } from "viem";
+import { BaseError, ContractFunctionRevertedError, decodeEventLog, formatUnits, maxUint256, parseUnits, type Address, type PublicClient } from "viem";
 import {
   MAX_SQRT_PRICE_LIMIT,
   MIN_SQRT_PRICE_LIMIT,
@@ -11,6 +11,7 @@ import {
   findDeployment,
   hookAbi,
   LOG_CHUNK,
+  LOG_INDEXER,
   poolKey,
   publicClient,
   readSlot0,
@@ -121,21 +122,72 @@ async function readVault(client: PublicClient, d: Deployment): Promise<VaultStat
   };
 }
 
+type HookEvent = { eventName: string; args: Record<string, unknown>; block: bigint; key: string };
+
+function decodeHookLog(topics: (`0x${string}` | null)[], data: `0x${string}`, block: bigint, key: string): HookEvent | null {
+  try {
+    const t = topics.filter((x): x is `0x${string}` => !!x);
+    const ev = decodeEventLog({ abi: hookAbi, data, topics: t as [`0x${string}`, ...`0x${string}`[]] });
+    return { eventName: ev.eventName, args: ev.args as unknown as Record<string, unknown>, block, key };
+  } catch {
+    return null;
+  }
+}
+
+// full history from the block explorer's index; public RPCs either cap log ranges or prune old blocks
+async function indexedEvents(d: Deployment): Promise<HookEvent[] | null> {
+  const base = LOG_INDEXER[d.chainId];
+  if (!base) return null;
+  try {
+    const r = await fetch(`${base}/api?module=logs&action=getLogs&fromBlock=${d.startBlock ?? 0}&toBlock=latest&address=${d.hook}`);
+    const j = await r.json();
+    if (!Array.isArray(j.result)) return null;
+    return j.result
+      .map((l: { topics: (`0x${string}` | null)[]; data: `0x${string}`; blockNumber: string; transactionHash: string; logIndex: string }) =>
+        decodeHookLog(l.topics, l.data, BigInt(l.blockNumber), `${l.transactionHash}:${Number(l.logIndex)}`),
+      )
+      .filter(Boolean) as HookEvent[];
+  } catch {
+    return null;
+  }
+}
+
+async function rpcEvents(client: PublicClient, d: Deployment, from: bigint, to: bigint): Promise<HookEvent[]> {
+  const out: HookEvent[] = [];
+  const CHUNK = LOG_CHUNK[d.chainId] ?? 1_000n;
+  for (let f = from; f <= to; f += CHUNK) {
+    const t = f + CHUNK - 1n > to ? to : f + CHUNK - 1n;
+    const logs = await client.getLogs({ address: d.hook, fromBlock: f, toBlock: t });
+    for (const l of logs) {
+      const e = decodeHookLog(l.topics as `0x${string}`[], l.data, l.blockNumber ?? 0n, `${l.transactionHash}:${l.logIndex}`);
+      if (e) out.push(e);
+    }
+  }
+  return out;
+}
+
 async function readLedger(client: PublicClient, d: Deployment, ethPrice: number): Promise<LedgerRow[]> {
   const latest = await client.getBlockNumber();
   const start = BigInt(d.startBlock ?? 0);
-  const CHUNK = LOG_CHUNK[d.chainId] ?? 1_000n;
-  const opened = [];
-  const settled = [];
-  for (let from = start; from <= latest; from += CHUNK) {
-    const to = from + CHUNK - 1n > latest ? latest : from + CHUNK - 1n;
-    const [o, s] = await Promise.all([
-      client.getContractEvents({ address: d.hook, abi: hookAbi, eventName: "DecisionOpened", fromBlock: from, toBlock: to }),
-      client.getContractEvents({ address: d.hook, abi: hookAbi, eventName: "DecisionSettled", fromBlock: from, toBlock: to }),
-    ]);
-    opened.push(...o);
-    settled.push(...s);
+  const indexed = await indexedEvents(d);
+  let events: HookEvent[];
+  if (indexed) {
+    // the index can trail the chain by a few blocks, so add the newest blocks straight from the RPC
+    const recentFrom = latest > 900n ? latest - 900n : 0n;
+    const recent = await rpcEvents(client, d, recentFrom > start ? recentFrom : start, latest).catch(() => []);
+    const seen = new Map(indexed.map((e) => [e.key, e]));
+    for (const e of recent) seen.set(e.key, e);
+    events = [...seen.values()];
+  } else {
+    events = await rpcEvents(client, d, start, latest);
   }
+  const opened = events
+    .filter((e) => e.eventName === "DecisionOpened")
+    .map((e) => ({ args: e.args as { id: bigint; tickLower: number; tickUpper: number; shadowLower: number; shadowUpper: number }, blockNumber: e.block }));
+  const settled = events
+    .filter((e) => e.eventName === "DecisionSettled")
+    .map((e) => ({ args: e.args as { id: bigint; alpha: bigint; realValue: bigint; valueAdded: bigint } }));
+  opened.sort((a, b) => Number(a.args.id - b.args.id));
   const toUsd = (v: bigint) => (Number(v) / E18) * (d.wethIsToken0 ? 1 : ethPrice);
   const byId = new Map(settled.map((s) => [Number(s.args.id), s.args]));
   return opened.map((o) => {

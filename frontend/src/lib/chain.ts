@@ -60,12 +60,15 @@ export function chainFor(d: Deployment): Chain {
   return CHAINS[d.chainId];
 }
 
-// the official RPC caps log queries at 1,000 blocks; publicnode allows 50,000
+// publicnode first for reads; the official RPC as a fallback
 const READ_RPC: Record<number, string[]> = {
   1301: ["https://unichain-sepolia-rpc.publicnode.com", "https://sepolia.unichain.org"],
 };
 
-export const LOG_CHUNK: Record<number, bigint> = { 1301: 50_000n, 31337: 1_000_000n };
+export const LOG_CHUNK: Record<number, bigint> = { 1301: 1_000n, 31337: 1_000_000n };
+
+// Blockscout keeps the full event history and allows browser requests
+export const LOG_INDEXER: Record<number, string> = { 1301: "https://unichain-sepolia.blockscout.com" };
 
 export function publicClient(d: Deployment): PublicClient {
   const urls = READ_RPC[d.chainId];
