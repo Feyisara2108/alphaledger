@@ -134,34 +134,52 @@ function decodeHookLog(topics: (`0x${string}` | null)[], data: `0x${string}`, bl
   }
 }
 
-// full history from the block explorer's index; public RPCs either cap log ranges or prune old blocks
-async function indexedEvents(d: Deployment): Promise<HookEvent[] | null> {
+type RawLog = { topics: (`0x${string}` | null)[]; data: `0x${string}`; blockNumber: string; transactionHash: string; logIndex: string };
+
+const decodeRaw = (l: RawLog) => decodeHookLog(l.topics, l.data, BigInt(l.blockNumber), `${l.transactionHash}:${Number(l.logIndex)}`);
+
+// a copy of the history shipped with the site, so the ledger never depends on a rate-limited service
+async function snapshotEvents(d: Deployment): Promise<{ events: HookEvent[]; toBlock: bigint } | null> {
+  try {
+    const r = await fetch(`ledger-${d.chainId}.json`);
+    if (!r.ok) return null;
+    const j = (await r.json()) as { toBlock: number; logs: RawLog[] };
+    return { events: j.logs.map(decodeRaw).filter(Boolean) as HookEvent[], toBlock: BigInt(j.toBlock) };
+  } catch {
+    return null;
+  }
+}
+
+// newer history from the block explorer's index; public RPCs either cap log ranges or prune old blocks
+async function indexedEvents(d: Deployment, from: bigint): Promise<HookEvent[] | null> {
   const base = LOG_INDEXER[d.chainId];
   if (!base) return null;
   try {
-    const r = await fetch(`${base}/api?module=logs&action=getLogs&fromBlock=${d.startBlock ?? 0}&toBlock=latest&address=${d.hook}`);
+    const r = await fetch(`${base}/api?module=logs&action=getLogs&fromBlock=${from}&toBlock=latest&address=${d.hook}`);
     const j = await r.json();
+    if (j.status === "0" && j.message === "No logs found") return [];
     if (!Array.isArray(j.result)) return null;
-    return j.result
-      .map((l: { topics: (`0x${string}` | null)[]; data: `0x${string}`; blockNumber: string; transactionHash: string; logIndex: string }) =>
-        decodeHookLog(l.topics, l.data, BigInt(l.blockNumber), `${l.transactionHash}:${Number(l.logIndex)}`),
-      )
-      .filter(Boolean) as HookEvent[];
+    return (j.result as RawLog[]).map(decodeRaw).filter(Boolean) as HookEvent[];
   } catch {
     return null;
   }
 }
 
 async function rpcEvents(client: PublicClient, d: Deployment, from: bigint, to: bigint): Promise<HookEvent[]> {
-  const out: HookEvent[] = [];
   const CHUNK = LOG_CHUNK[d.chainId] ?? 1_000n;
-  for (let f = from; f <= to; f += CHUNK) {
-    const t = f + CHUNK - 1n > to ? to : f + CHUNK - 1n;
-    const logs = await client.getLogs({ address: d.hook, fromBlock: f, toBlock: t });
-    for (const l of logs) {
-      const e = decodeHookLog(l.topics as `0x${string}`[], l.data, l.blockNumber ?? 0n, `${l.transactionHash}:${l.logIndex}`);
-      if (e) out.push(e);
-    }
+  const ranges: [bigint, bigint][] = [];
+  for (let f = from; f <= to; f += CHUNK) ranges.push([f, f + CHUNK - 1n > to ? to : f + CHUNK - 1n]);
+  const out: HookEvent[] = [];
+  // a few requests at a time keeps public RPCs from rate-limiting us
+  for (let k = 0; k < ranges.length; k += 4) {
+    const batch = await Promise.all(
+      ranges.slice(k, k + 4).map(([f, t]) => client.getLogs({ address: d.hook, fromBlock: f, toBlock: t }).catch(() => [])),
+    );
+    for (const logs of batch)
+      for (const l of logs) {
+        const e = decodeHookLog(l.topics as `0x${string}`[], l.data, l.blockNumber ?? 0n, `${l.transactionHash}:${l.logIndex}`);
+        if (e) out.push(e);
+      }
   }
   return out;
 }
@@ -169,18 +187,19 @@ async function rpcEvents(client: PublicClient, d: Deployment, from: bigint, to: 
 async function readLedger(client: PublicClient, d: Deployment, ethPrice: number): Promise<LedgerRow[]> {
   const latest = await client.getBlockNumber();
   const start = BigInt(d.startBlock ?? 0);
-  const indexed = await indexedEvents(d);
-  let events: HookEvent[];
-  if (indexed) {
-    // the index can trail the chain by a few blocks, so add the newest blocks straight from the RPC
-    const recentFrom = latest > 900n ? latest - 900n : 0n;
-    const recent = await rpcEvents(client, d, recentFrom > start ? recentFrom : start, latest).catch(() => []);
-    const seen = new Map(indexed.map((e) => [e.key, e]));
-    for (const e of recent) seen.set(e.key, e);
-    events = [...seen.values()];
-  } else {
-    events = await rpcEvents(client, d, start, latest);
-  }
+  const snap = await snapshotEvents(d);
+  const from = snap ? snap.toBlock + 1n : start;
+  const seen = new Map<string, HookEvent>();
+  for (const e of snap?.events ?? []) seen.set(e.key, e);
+
+  const indexed = await indexedEvents(d, from);
+  for (const e of indexed ?? []) seen.set(e.key, e);
+  // the newest blocks straight from the chain: the index can lag, or be unavailable
+  const window = indexed ? 900n : 20_000n;
+  const recentFrom = latest > window ? latest - window : 0n;
+  const recent = await rpcEvents(client, d, recentFrom > from ? recentFrom : from, latest).catch(() => []);
+  for (const e of recent) seen.set(e.key, e);
+  const events = [...seen.values()];
   const opened = events
     .filter((e) => e.eventName === "DecisionOpened")
     .map((e) => ({ args: e.args as { id: bigint; tickLower: number; tickUpper: number; shadowLower: number; shadowUpper: number }, blockNumber: e.block }));
